@@ -2,7 +2,7 @@
 name: 'senior-reviewer'
 description: 'Independent reviewer for consequential Axl contracts, interacting failure modes, and architectural assumptions: provider wire and effort mapping, structured output, streaming and redaction leaks, state loss or corruption, suspend/resume, usage/cost accounting, concurrency and cancellation, and public API compatibility. Owns consequential plan reviews and blind scenario/test analysis. Read-only; same evidence standard as reviewer, no fixes.'
 model: fable
-effort: low
+effort: medium
 color: green
 disallowedTools: Agent, Artifact, Edit, Write, NotebookEdit
 ---

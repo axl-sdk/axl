@@ -337,8 +337,8 @@ they are limited-availability models whose per-model thinking semantics are not
 published, so Axl passes their requests through unmodified rather than inferring a
 request shape it cannot verify. Their cost is still reported. Because Axl prices
 them, requesting an `effort` on them emits a `provider_diagnostic` with
-`effective: 'unset'` — the knob is dropped, and you are told. Arbitrary unpriced
-IDs remain silent pass-through.
+`effective: 'unset'`: the setting had no effect. The same goes for any Claude or
+OpenAI model this version of Axl doesn't recognize.
 
 ### Migrating from older Claude models
 
@@ -1093,6 +1093,12 @@ runs inside the call's held permit, so it applies backpressure to other queued c
 rather than letting them pile on a struggling provider. The body of each discarded
 response is cancelled before the sleep, so its connection is released.
 
+A call that gets no response headers for five minutes is **not** retried. Node's `fetch`
+gives up at that point, but the provider received the request and may still be working on it
+and bill for it. The ask fails with a `ProviderError` (`status: 0`) and the budget is marked
+[`unpriced`](observability.md#budget-honesty). A non-streaming call sends no headers until
+the whole answer is ready, so stream long reasoning calls, or lower their `effort`.
+
 Wherever `adaptive` applies (every built-in chat provider by default) a rate-limit
 `429` instead retries up to `maxRateLimitRetries`
 (default 8) times, each after a scope-wide pause of up to 60 s, **without** holding a
@@ -1806,5 +1812,4 @@ Promotional rates currently in effect, to re-verify against the first-party page
 
 | Model | Promotional rate | Announced through |
 |-------|------------------|-------------------|
-| `gpt-5.6-sol` | $4 / $20 (cache write $5) | at least November 21, 2026 |
 | `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-3.8-flash` | $0.75 / $3.75; dated successor encoded above | December 31, 2026 |

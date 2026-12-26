@@ -252,6 +252,13 @@ export interface Provider {
   realizesPromptCache?(model: string): boolean;
 
   /**
+   * Output-token limit the runtime sends for this model when neither the agent
+   * nor the ask sets `maxTokens`. Return `undefined`, or omit the method, for
+   * the usual 4096.
+   */
+  defaultMaxTokens?(model: string): number | undefined;
+
+  /**
    * How this provider resolved the unified `effort` knob for this request.
    *
    * Adapters clamp `effort` to what each model actually accepts (Gemini 3.x
@@ -268,8 +275,9 @@ export interface Provider {
    * resolving, so the report describes the model actually sent.
    *
    * Optional, and optional to answer: return `undefined` when there is nothing
-   * to report (no effort requested, the model is unknown, or the effort is
-   * honored verbatim). An adapter MAY also report an honored resolution with
+   * to report (no effort requested, or the effort is honored verbatim). Report
+   * `effective: 'unset'` when no reasoning control is sent because the adapter
+   * does not recognize the model. An adapter MAY also report an honored resolution with
    * `clamped: false`; the runtime stays silent for those.
    */
   effortResolution?(
@@ -290,7 +298,8 @@ export interface Provider {
 export type EffortResolution = {
   /** The unified effort the caller asked for. */
   requested: Effort;
-  /** The provider-native level actually sent (e.g. `'minimal'`, `'xhigh'`, `'low'`). */
+  /** The provider-native level actually sent (e.g. `'minimal'`, `'xhigh'`, `'low'`),
+   *  or `'unset'` when no reasoning control was sent. */
   effective: string;
   /** True when `effective` is not what `requested` asked for. */
   clamped: boolean;

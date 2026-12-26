@@ -611,6 +611,21 @@ function ProviderDiagnosticBody({ event }: { event: HistoricalAxlEvent }) {
       </p>
     );
   }
+  if (diagnostic.kind === 'output_truncated') {
+    return (
+      <p className="text-xs">
+        <strong>Answer cut off:</strong> {diagnostic.model} reached its output limit · maxTokens{' '}
+        {diagnostic.maxTokens.toLocaleString()}
+      </p>
+    );
+  }
+  if (diagnostic.effective === 'unset') {
+    return (
+      <p className="text-xs">
+        <strong>Effort not sent:</strong> {diagnostic.requested} had no effect on {diagnostic.model}
+      </p>
+    );
+  }
   return (
     <p className="text-xs">
       <strong>Effort clamped:</strong> {diagnostic.requested} → {diagnostic.effective}

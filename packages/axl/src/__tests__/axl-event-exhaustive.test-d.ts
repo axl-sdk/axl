@@ -100,6 +100,8 @@ function assertExhaustive(ev: AxlEvent): string {
           return `${ev.data.requested}->${ev.data.effective}`;
         case 'reasoning_context_reset':
           return String(ev.data.droppedBlocks);
+        case 'output_truncated':
+          return `${ev.data.model}:${ev.data.maxTokens}`;
         default: {
           const _exhaustiveProviderDiag: never = ev.data;
           return _exhaustiveProviderDiag;

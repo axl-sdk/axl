@@ -737,14 +737,14 @@ config change. The structured events always fire regardless.
 
 ### Provider diagnostics
 
-Not every model accepts every [`effort`](providers.md#effort) level. When the resolved
-provider has to send a different level than you asked for, the runtime emits one
-`provider_diagnostic` event per ask, before that ask's first `agent_call_start`, plus a
-deduped `console.warn`:
+A `provider_diagnostic` event tells you when a call succeeded but didn't do quite what you
+asked: the model doesn't have the [`effort`](providers.md#effort) level you set, its answer
+was cut off, or the provider discarded earlier reasoning.
 
 | `data.kind` | Fires when | Fields |
 |---|---|---|
-| `effort_clamped` | The provider sent a different native level than the requested `effort` | `requested`, `effective` (provider-native string), `cause`, `model`, `provider?` |
+| `effort_clamped` | Axl sent a different native level than the requested `effort`, or none because it doesn't recognize the model (`effective: 'unset'`). Once per ask, before its first `agent_call_start` | `requested`, `effective` (provider-native string), `cause`, `model`, `provider?` |
+| `output_truncated` | A response stopped at its output limit, so the answer is cut off or empty. Once per affected call, before its `agent_call_end` | `model`, `maxTokens`, `provider?` |
 | `reasoning_context_reset` | Anthropic dropped replayed thinking from one completed provider call, or Axl removed it before the ask's first model turn because a `maxContext` summary rewrote the signed prefix | `droppedBlocks`, counts by prefix, model, organization, or end-user binding mismatch in `reasons` (or `other` for an unrecognized reason), `client_prefix_rewrite` for Axl's own removal, `model`, `provider?` |
 
 ```ts
@@ -756,11 +756,18 @@ for await (const event of stream.lifecycle) {
 }
 ```
 
-- No event means the effort was sent as requested (or the provider does not implement the
-  optional `Provider.effortResolution()` capability).
+- `output_truncated` doesn't change what the ask returns: you still get the text the model
+  produced. Raise `maxTokens`, or lower `effort` when the model spends its output on
+  reasoning. A limit set through raw `providerOptions` isn't reflected in `maxTokens`. It
+  relies on the provider's finish reason, so a custom provider needs to return
+  `finishReason: 'length'`.
+- No `effort_clamped` event means the effort was sent as requested, the model has no
+  reasoning to set (such as `gpt-4o`), or the provider does not implement the optional
+  `Provider.effortResolution()` capability.
 - `agent_call_start` keeps reporting the *requested* effort; join the two by `askId`.
-- The warning is deduped per distinct clamp and silenced by `AxlConfig.diagnostics.silent`
-  or `AXL_DIAGNOSTICS_SILENT=true`. The event is never silenced.
+- `effort_clamped` and `output_truncated` also log one `console.warn` per process for each
+  distinct clamp or cut-off model. `AxlConfig.diagnostics.silent` or
+  `AXL_DIAGNOSTICS_SILENT=true` silences the warning, never the event.
 - Redaction passes the event through unchanged; it carries no prompt or response content.
 - `reasoning_context_reset` fires once per affected provider call, including
   repeated calls in one tool loop, and once per ask with

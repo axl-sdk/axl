@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Cut-off answers are reported.** When a model runs out of output tokens, on any provider, the ask still returns what it wrote, and Axl now emits a `provider_diagnostic` event of kind `output_truncated` and warns once per model. Raise `maxTokens` or lower `effort` when you see it. Code that handles every `provider_diagnostic` kind needs a case for it. See [Provider diagnostics](docs/observability.md#provider-diagnostics).
+- **An `effort` that has no effect is reported.** On a Claude or OpenAI model this version of Axl doesn't recognize, `effort` isn't sent. You now get the usual `effort_clamped` event and warning, with `effective: 'unset'`. The request itself doesn't change.
+- **Custom providers can set a default output limit per model.** Implement the optional `Provider.defaultMaxTokens(model)`. Without it the default stays 4096.
+
+### Fixed
+
+- **A slow answer is no longer requested and billed three times.** When a non-streaming call got no response for five minutes, Node gave up and Axl sent it again, up to twice, while the provider could still be working on the first one. It is now sent once. The error explains the limit, and the budget is marked `unpriced`. Use streaming for answers that take this long.
+- **`gpt-5.6-sol` and `gpt-5.6` cost is no longer too low.** OpenAI's launch price ended. Axl now uses the current $5 input / $30 output per million tokens, with $0.50 cached input and $6.25 cache writes.
+
 ## [0.27.4] - 2026-11-08
 
 ### Fixed

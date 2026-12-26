@@ -851,6 +851,18 @@ export function resolveOpenAIModelDescriptor(model: string): OpenAIModelDescript
   return family ? family.describe(model) : DEFAULT_DESCRIPTOR;
 }
 
+/**
+ * Whether Axl knows this model, as opposed to passing an unfamiliar ID through
+ * on the default descriptor. A known model without reasoning, such as `gpt-4o`,
+ * has no descriptor of its own but is in the price catalog.
+ */
+function recognizesOpenAIModel(model: string): boolean {
+  return (
+    resolveOpenAIModelDescriptor(model) !== DEFAULT_DESCRIPTOR ||
+    directOpenAIModel(model) !== undefined
+  );
+}
+
 /** Nearest level `endpoint` accepts for `effort` on this descriptor. */
 function clampToDescriptor(
   descriptor: OpenAIModelDescriptor,
@@ -1043,8 +1055,9 @@ export function validateOpenAIFinalRequestBody(
  * pre-5.1 models, `'xhigh'`→`'high'` below gpt-5.2, gpt-5-pro's `'high'`-only
  * floor) shows up as a difference, so no clamp list is duplicated here.
  *
- * An explicit `thinkingBudget` is documented to override `effort`, and a model
- * without reasoning support ignores the knob entirely — neither is reported.
+ * An explicit `thinkingBudget` is documented to override `effort`, and a known
+ * model without reasoning support has no effort to set — neither is reported. An
+ * unrecognized model is: it may reason, and Axl sent it nothing.
  */
 export function resolveOpenAIEffortResolution(
   options: Pick<
@@ -1060,6 +1073,16 @@ export function resolveOpenAIEffortResolution(
     typeof options.providerOptions?.model === 'string'
       ? options.providerOptions.model
       : options.model;
+  if (!recognizesOpenAIModel(model)) {
+    return {
+      requested: resolved.effort,
+      effective: 'unset',
+      clamped: true,
+      cause:
+        `Axl does not recognize the OpenAI model ${model}, so no reasoning control was ` +
+        `sent and effort '${resolved.effort}' had no effect`,
+    };
+  }
   const effective = resolveWireEffort(model, resolved);
   if (effective === undefined || effective === resolved.effort) return undefined;
   return {

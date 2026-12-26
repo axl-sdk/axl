@@ -952,16 +952,10 @@ export class AnthropicProvider implements Provider {
         ? options.providerOptions.model
         : options.model;
     // A model with no capability entry passes through untouched: no `thinking`
-    // and no `output_config` are sent, so the requested effort silently has no
-    // effect. For an arbitrary pass-through ID that silence is deliberate --
-    // Axl makes no claim about a model it does not know.
-    //
-    // But a model Axl *prices* is one it claims to support, and dropping its
-    // primary reasoning knob without a word contradicts that claim: Claude
-    // Mythos would bill at $10/$50 while the caller believed their effort
-    // applied. Report the mismatch for priced-but-uncharacterized models only,
-    // leaving unpriced pass-through IDs as quiet as before.
-    if (ANTHROPIC_RATES[model] && !resolveClaudeCapability(model)) {
+    // and no `output_config` are sent, so the requested effort has no effect.
+    // Say so, priced or not. This is what happens to every model released after
+    // the installed version of Axl, and the caller asked for the setting.
+    if (!resolveClaudeCapability(model)) {
       return {
         requested: resolved.effort,
         effective: 'unset',

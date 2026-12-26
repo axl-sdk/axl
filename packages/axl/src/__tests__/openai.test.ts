@@ -10,6 +10,7 @@ import {
   estimateDirectOpenAICost,
   estimateOpenAICost,
 } from '../providers/openai.js';
+import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { priceFromTable } from '../providers/openai-compatible.js';
 
 it('keeps each public flat OpenAI price row aligned with the native catalog', () => {
@@ -1558,6 +1559,35 @@ describe('OpenAIProvider.effortResolution', () => {
     ['gpt-4o', 'high'],
   ] as const)('reports nothing for honored %s effort %s', (model, effort) => {
     expect(new OpenAIProvider().effortResolution({ model, effort })).toBeUndefined();
+  });
+
+  it.each([
+    ['chat', new OpenAIProvider()],
+    ['responses', new OpenAIResponsesProvider()],
+  ])('reports an effort that %s drops for a model it does not recognize', (_name, provider) => {
+    expect(provider.effortResolution({ model: 'gpt-7-nova', effort: 'high' })).toMatchObject({
+      requested: 'high',
+      effective: 'unset',
+      clamped: true,
+      cause: expect.stringContaining('gpt-7-nova'),
+    });
+    expect(provider.effortResolution({ model: 'gpt-7-nova' })).toBeUndefined();
+    expect(
+      provider.effortResolution({
+        model: 'gpt-5.1',
+        effort: 'high',
+        providerOptions: { model: 'gpt-7-nova' },
+      }),
+    ).toMatchObject({ effective: 'unset' });
+  });
+
+  it('sends the same request to an unrecognized model with and without an effort', async () => {
+    const fetchMock = mockFetch({ json: () => Promise.resolve(chatResponse) });
+    const provider = new OpenAIProvider();
+    const ask = { model: 'gpt-7-nova', maxTokens: 1024 };
+    await provider.chat([{ role: 'user', content: 'Hello' }], { ...ask, effort: 'high' });
+    await provider.chat([{ role: 'user', content: 'Hello' }], ask);
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body);
   });
 
   it('reports nothing without an effort, or when thinkingBudget overrides it', () => {

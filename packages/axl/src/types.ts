@@ -665,9 +665,14 @@ export type SchemaDiagnosticData =
  *    fall back to adaptive `'low'`). `requested` is the unified value the caller
  *    asked for; `effective` is the provider-native level actually sent, which is
  *    deliberately a free string because not every native level maps back onto
- *    `Effort`. One per ask, emitted before the first `agent_call_start` — join it
+ *    `Effort`; `'unset'` means nothing was sent because Axl does not recognize the
+ *    model, so the requested effort had no effect. One per ask, emitted before the first `agent_call_start` — join it
  *    to `agent_call_start` (which keeps reporting the *requested* effort) by
  *    `askId` for full provenance.
+ *
+ *  - `output_truncated` — a response stopped at its output limit, so the answer
+ *    is cut off or empty. One per affected provider call, right before its
+ *    `agent_call_end`. The ask still returns whatever the model produced.
  *
  * The union is `kind`-discriminated so later provider cliffs can join without a
  * new event type.
@@ -711,6 +716,14 @@ export type ProviderDiagnosticData =
       model: string;
       droppedBlocks: number;
       reasons: ReasoningContextReset['reasons'];
+    }
+  | {
+      kind: 'output_truncated';
+      provider?: string;
+      model: string;
+      /** The `maxTokens` in effect for the call, including Axl's default. A limit
+       *  set through raw `providerOptions` is not reflected here. */
+      maxTokens: number;
     };
 
 /** Data shape for legacy `guardrail` events. Replaced by `pipeline` in PR 2. */

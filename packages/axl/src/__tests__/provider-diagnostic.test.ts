@@ -9,6 +9,7 @@ import { redactEvent } from '../redaction.js';
 import { agent } from '../agent.js';
 import { tool } from '../tool.js';
 import { z } from 'zod';
+import { buildProviderError, markPossiblyBilled } from '../providers/errors.js';
 import { __resetDiagnosticWarnings } from '../schema-diagnostics.js';
 
 // ── Harness ──────────────────────────────────────────────────────────────────
@@ -39,7 +40,7 @@ class ScriptedProvider {
   async *stream(messages: ChatMessage[], options: ChatOptions) {
     const r = await this.chat(messages, options);
     yield { type: 'text_delta' as const, content: r.content };
-    yield { type: 'done' as const, usage: r.usage };
+    yield { type: 'done' as const, usage: r.usage, finishReason: r.finishReason };
   }
 }
 
@@ -335,5 +336,126 @@ describe('provider_diagnostic — a broken effortResolution fails loudly', () =>
     );
     expect(provider.seenOptions).toHaveLength(0);
     expect(diagnostics(events)).toHaveLength(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Cut-off answers
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('provider_diagnostic — output_truncated', () => {
+  it.each([
+    ['partial', 'The answer is'],
+    ['empty', ''],
+  ])('reports a cut-off %s answer and still returns it', async (_name, content) => {
+    const { ctx, events } = makeCtx({ script: [{ content, finishReason: 'length' }] });
+
+    await expect(ctx.ask(echoAgent, 'hi', { maxTokens: 50 })).resolves.toBe(content);
+
+    const diags = diagnostics(events);
+    expect(diags.map((d) => d.data)).toEqual([
+      { kind: 'output_truncated', provider: 'test', model: 'model-x', maxTokens: 50 },
+    ]);
+    expect(events.indexOf(diags[0])).toBeLessThan(
+      events.findIndex((e) => e.type === 'agent_call_end'),
+    );
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('output limit (maxTokens: 50)'));
+  });
+
+  it('reports a streamed cut-off', async () => {
+    const { ctx, events } = makeCtx({ script: [{ content: 'par', finishReason: 'length' }] });
+    void ctx.events; // Subscribing switches asks to the provider's stream.
+    await expect(ctx.ask(echoAgent, 'hi')).resolves.toBe('par');
+    expect(events.some((e) => e.type === 'token')).toBe(true);
+    expect(diagnostics(events).map((d) => d.data.kind)).toEqual(['output_truncated']);
+  });
+
+  it('reports each affected call of a schema retry, and warns once', async () => {
+    const { ctx, events } = makeCtx({
+      script: [
+        { content: '{"n":', finishReason: 'length' },
+        { content: '{"n": ', finishReason: 'length' },
+        { content: '{"n":1}', finishReason: 'stop' },
+      ],
+    });
+    await expect(
+      ctx.ask(echoAgent, 'hi', { schema: z.object({ n: z.number() }) }),
+    ).resolves.toEqual({ n: 1 });
+    expect(diagnostics(events)).toHaveLength(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['stop', 'tool_calls', 'content_filter', 'refusal', 'other', undefined] as const)(
+    'stays quiet for finish reason %s',
+    async (finishReason) => {
+      const { ctx, events } = makeCtx({ script: [{ content: 'ok', finishReason }] });
+      await ctx.ask(echoAgent, 'hi');
+      expect(diagnostics(events)).toHaveLength(0);
+      expect(warnSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('mutes the warning but not the event under diagnostics.silent', async () => {
+    const { ctx, events } = makeCtx({
+      config: { diagnostics: { silent: true } },
+      script: [{ content: '', finishReason: 'length' }],
+    });
+    await ctx.ask(echoAgent, 'hi');
+    expect(diagnostics(events)).toHaveLength(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('names the model sent when providerOptions overrides it', async () => {
+    const { ctx, events } = makeCtx({ script: [{ content: '', finishReason: 'length' }] });
+    await ctx.ask(echoAgent, 'hi', { providerOptions: { model: 'model-y' } });
+    expect(diagnostics(events)[0].data).toMatchObject({ model: 'model-y' });
+  });
+});
+
+describe('Provider.defaultMaxTokens', () => {
+  const sent = async (askOptions: object, declared?: (model: string) => number | undefined) => {
+    const { ctx, events, provider } = makeCtx();
+    if (declared) (provider as Provider).defaultMaxTokens = declared;
+    await ctx.ask(echoAgent, 'hi', askOptions);
+    const start = events.find(
+      (e) => e.type === 'agent_call_start',
+    ) as AxlEventOf<'agent_call_start'>;
+    expect(start.data.params?.maxTokens).toBe(provider.seenOptions[0].maxTokens);
+    return provider.seenOptions[0].maxTokens;
+  };
+  const declared = (model: string) => (model === 'model-x' ? 16_384 : undefined);
+
+  it('replaces the 4096 fallback only for models that declare one', async () => {
+    expect(await sent({})).toBe(4096);
+    expect(await sent({}, declared)).toBe(16_384);
+    expect(await sent({ providerOptions: { model: 'model-y' } }, declared)).toBe(4096);
+  });
+
+  it('never overrides an explicit limit', async () => {
+    expect(await sent({ maxTokens: 200 }, declared)).toBe(200);
+  });
+});
+
+describe('a failed call the provider may have billed', () => {
+  it('marks the budget as incomplete', async () => {
+    const { ctx, events, provider } = makeCtx();
+    provider.chat = async () => {
+      throw markPossiblyBilled(
+        buildProviderError({ provider: 'test', status: 0, message: 'no response headers' }),
+      );
+    };
+    await expect(ctx.ask(echoAgent, 'hi')).rejects.toThrow('no response headers');
+    expect(events.find((e) => e.type === 'agent_call_end')).toMatchObject({ unpriced: true });
+    expect(events.find((e) => e.type === 'ask_end')).toMatchObject({ unpriced: true });
+  });
+
+  it('leaves an ordinary failure priced', async () => {
+    const { ctx, events, provider } = makeCtx();
+    provider.chat = async () => {
+      throw buildProviderError({ provider: 'test', status: 500, message: 'boom' });
+    };
+    await expect(ctx.ask(echoAgent, 'hi')).rejects.toThrow('boom');
+    expect(events.find((e) => e.type === 'agent_call_end')).not.toHaveProperty('unpriced');
   });
 });

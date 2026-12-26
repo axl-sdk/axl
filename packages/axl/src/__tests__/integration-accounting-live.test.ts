@@ -256,7 +256,7 @@ describe.skipIf(!TABLE_PRICED)(`L7 termination fidelity (${TABLE_PRICED?.label})
     expect(outcome.status).toBe('fulfilled');
     const ends = phase(records, 'end');
     expect(ends).toHaveLength(1);
-    expect(ends[0].termination).toBe('stream closed by the consumer');
+    expect(ends[0].termination).toBe('consumer_closed');
     // Diagnostics stay subordinate: a stream cut short before its `done` tick
     // has no charge to report, and the rail says so instead of inventing one.
     expect(outcome.accounting.operations.total).toBe(1);

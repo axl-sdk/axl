@@ -364,6 +364,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('journal live — stream replay', (
         {
           model: OPENAI_MODEL,
           maxTokens: 64,
+          effort: 'none',
           tools: [
             {
               type: 'function',
@@ -422,16 +423,16 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('journal live — provider error', 
       provider.chat(pong, {
         model: OPENAI_MODEL,
         maxTokens: 16,
-        // OpenAI validates temperature on the wire. The escape hatch merges
-        // this after Axl's portable options, causing one deliberate 400.
-        providerOptions: { temperature: -1 },
+        // Axl passes this field through unchecked, so OpenAI returns the one
+        // deliberate 400.
+        providerOptions: { seed: 'not-a-number' },
       }),
     );
     expect(outcome.status).toBe('rejected');
     expect(outcome.accounting.operations.total).toBe(1);
     const { start, end } = expectPair(records, 'chat');
-    expect(start.request?.providerOptionKeys).toContain('temperature');
-    expect(start.request?.options).not.toHaveProperty('temperature');
+    expect(start.request?.providerOptionKeys).toContain('seed');
+    expect(start.request?.options).not.toHaveProperty('seed');
     expect(end.response).toBeUndefined();
     expect(end.error?.status).toBe(400);
     expect(end.error?.code).toBe('PROVIDER_ERROR');

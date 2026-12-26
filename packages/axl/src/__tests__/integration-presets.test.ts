@@ -197,14 +197,14 @@ describe.skipIf(!process.env.GROQ_API_KEY)('preset: Groq', () => {
 
   it('a non-gpt-oss model does NOT 400 when effort is set (we omit it there)', async () => {
     await expect(
-      smoke(provider(), 'llama-3.1-8b-instant', { effort: 'medium' }),
+      smoke(provider(), 'qwen/qwen3.8-27b', { effort: 'medium' }),
     ).resolves.toBeDefined();
   });
 
   it('does not 400 on messages[].name (we strip it)', async () => {
     await expect(
       provider().chat([{ role: 'user', content: 'ok', name: 'tester' }], {
-        model: 'llama-3.1-8b-instant',
+        model: 'qwen/qwen3.8-27b',
         ...tiny,
       }),
     ).resolves.toBeDefined();

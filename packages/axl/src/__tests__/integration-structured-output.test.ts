@@ -61,7 +61,7 @@ const MATRIX: Array<{ key: string; uri: string; tier: Tier }> = [
   { key: 'ANTHROPIC_API_KEY', uri: `anthropic:${LIVE_MODELS.anthropic}`, tier: 'unsupported' },
   { key: 'GOOGLE_API_KEY', uri: `google:${LIVE_MODELS.gemini}`, tier: 'lossy' },
   { key: 'DEEPSEEK_API_KEY', uri: 'deepseek:deepseek-v4-flash', tier: 'downgraded' },
-  { key: 'GROQ_API_KEY', uri: 'groq:llama-3.1-8b-instant', tier: 'downgraded' },
+  { key: 'GROQ_API_KEY', uri: 'groq:qwen/qwen3.8-27b', tier: 'downgraded' },
   { key: 'GROQ_API_KEY', uri: 'groq:openai/gpt-oss-20b', tier: 'schema' },
   { key: 'MISTRAL_API_KEY', uri: 'mistral:mistral-small-latest', tier: 'schema' },
   { key: 'OPENROUTER_API_KEY', uri: `openrouter:${LIVE_MODELS.openrouter}`, tier: 'schema' },

@@ -512,3 +512,16 @@ describe('switching a session to Gemini 4', () => {
     ]);
   });
 });
+
+describe('default output limit', () => {
+  it.each([
+    ['gemini-4-carbon', 16_384],
+    ['gemini-4-neon', 16_384],
+    ['gemini-4-hydrogen', 16_384],
+    ['gemini-helium', 16_384],
+    ['gemini-3.8-flash', undefined],
+    ['gemini-4-xenon', undefined],
+  ])('%s: %s', (model, limit) => {
+    expect(new GeminiProvider({ apiKey: 'k' }).defaultMaxTokens(model)).toBe(limit);
+  });
+});

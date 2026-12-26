@@ -668,7 +668,9 @@ function safeTokenSum(...values: number[]): number | undefined {
 
 function normalizeGeminiUsage(raw: GeminiUsageMetadata): NormalizedGeminiUsage | undefined {
   const inputTokens = raw.promptTokenCount;
-  const completionTokens = raw.candidatesTokenCount;
+  // Google leaves this out when the model wrote no answer, for example when
+  // thinking used the whole output limit. The total check below still has to hold.
+  const completionTokens = raw.candidatesTokenCount ?? 0;
   const totalTokens = raw.totalTokenCount;
   const cachedTokens = raw.cachedContentTokenCount ?? 0;
   const reasoningTokens = raw.thoughtsTokenCount ?? 0;
@@ -739,7 +741,12 @@ type GeminiLevelModel = {
    * portable `temperature` is dropped and a prefill is refused before dispatch.
    */
   noSamplingOrPrefill?: true;
+  /** Output limit used when the caller sets none. Thinking counts toward it. */
+  defaultMaxTokens?: number;
 };
+
+/** Shared by Gemini 4 and Helium, which often spend 4,096 tokens on thinking alone. */
+const GEMINI_4_DEFAULTS = { noSamplingOrPrefill: true, defaultMaxTokens: 16_384 } as const;
 
 const LOW_TO_HIGH = ['low', 'medium', 'high'] as const;
 const MINIMAL_TO_HIGH = ['minimal', ...LOW_TO_HIGH] as const;
@@ -761,10 +768,10 @@ const GEMINI_LEVEL_MODELS: Readonly<Record<string, GeminiLevelModel>> = {
   // Live evidence: 3.7 and 3.8 Flash reject 'minimal'.
   'gemini-3.7-flash': { levels: LOW_TO_HIGH },
   'gemini-3.8-flash': { levels: LOW_TO_HIGH },
-  'gemini-4-carbon': { levels: LOW_TO_HIGH, noSamplingOrPrefill: true },
-  'gemini-4-neon': { levels: [...LOW_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
-  'gemini-4-hydrogen': { levels: [...LOW_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
-  'gemini-helium': { levels: [...MINIMAL_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
+  'gemini-4-carbon': { levels: LOW_TO_HIGH, ...GEMINI_4_DEFAULTS },
+  'gemini-4-neon': { levels: [...LOW_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
+  'gemini-4-hydrogen': { levels: [...LOW_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
+  'gemini-helium': { levels: [...MINIMAL_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
 };
 
 function geminiLevelModel(model: string): GeminiLevelModel | undefined {
@@ -1005,6 +1012,11 @@ export class GeminiProvider implements Provider {
    *  derived schema can lose constraints — lossy, not faithful. */
   nativeStructuredOutputSupport(): 'lossy' {
     return 'lossy';
+  }
+
+  /** Larger default output limit for the models whose thinking needs it. */
+  defaultMaxTokens(model: string): number | undefined {
+    return geminiLevelModel(model)?.defaultMaxTokens;
   }
 
   /** Report a clamped `effort` (R7a): one outside the levels the model accepts
@@ -1789,7 +1801,8 @@ export class GeminiProvider implements Provider {
   }
 
   private assertInteractionTerminalStatus(status: unknown, toolCallCount: number): void {
-    if (status === 'completed') return;
+    // `incomplete` means the output limit was reached: a cut-off answer, not a failure.
+    if (status === 'completed' || status === 'incomplete') return;
     if (status === 'requires_action' && toolCallCount > 0) return;
     const normalizedStatus = typeof status === 'string' ? status : 'unknown';
     throw new ProviderError({
@@ -2392,8 +2405,9 @@ export class GeminiProvider implements Provider {
     };
   }
 
-  private isTextOnlyGeminiResponse(candidate: GeminiCandidate | undefined): boolean {
-    return candidate?.content?.parts.every((part) => !this.isNonTextGeminiPart(part)) ?? false;
+  private isTextOnlyGeminiResponse(candidate: GeminiCandidate): boolean {
+    // Google sends `content: {}` when thinking used the whole output limit.
+    return candidate.content?.parts?.every((part) => !this.isNonTextGeminiPart(part)) ?? true;
   }
 
   // ---------------------------------------------------------------------------
@@ -2816,7 +2830,7 @@ type GeminiResponse = {
 type GeminiCandidate = {
   content?: {
     role: string;
-    parts: Array<{
+    parts?: Array<{
       text?: string;
       thought?: boolean;
       functionCall?: { id?: string; name: string; args: Record<string, unknown> };

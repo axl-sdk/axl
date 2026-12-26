@@ -309,16 +309,12 @@ describe('ProviderRegistry', () => {
       expect(model).toBe('claude-3-opus');
     });
 
-    it('uses config defaults when URI is undefined', () => {
-      const { provider, model } = registry.resolve(undefined);
-      expect(provider.name).toBe('openai');
-      expect(model).toBe('gpt-4o');
-    });
-
-    it('uses config defaults when URI is empty string', () => {
-      const { provider, model } = registry.resolve('');
-      expect(provider.name).toBe('openai');
-      expect(model).toBe('gpt-4o');
+    it.each([undefined, ''])('asks for a model when none is configured (%j)', (uri) => {
+      expect(() => registry.resolve(uri)).toThrow('No model was given');
+      expect(() => registry.resolve(uri, { defaultProvider: 'anthropic' })).toThrow(
+        'No model was given',
+      );
+      expect(registry.resolve(uri, { defaultModel: 'gpt-6-luna' }).model).toBe('gpt-6-luna');
     });
 
     it('respects defaultProvider and defaultModel from config when URI is undefined', () => {

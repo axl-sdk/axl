@@ -665,60 +665,52 @@ const THINKING_BUDGETS: Record<string, number> = {
   max: 24576,
 };
 
-/** Gemini 3.x thinkingLevel values mapped from unified effort levels. */
-const THINKING_LEVELS: Record<string, string> = {
-  low: 'low',
-  medium: 'medium',
-  high: 'high',
-  xhigh: 'high', // 3.x has no xhigh tier; clamp to 'high'
-  max: 'high', // 3.x caps at 'high'
+type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+type GeminiLevelModel = {
+  /** Every level the model accepts, lowest first. Anything else is a 400. */
+  levels: readonly [GeminiThinkingLevel, ...GeminiThinkingLevel[]];
+  /**
+   * The model no longer takes sampling settings or a terminal model turn:
+   * portable `temperature` is dropped and a prefill is refused before dispatch.
+   */
+  noSamplingOrPrefill?: true;
 };
 
-/** Exact Gemini 3.x descriptors with thinkingLevel support. */
-const GEMINI_3X_MIN_THINKING_LEVEL = new Map<string, string>([
-  ['gemini-3-pro-preview', 'minimal'],
-  ['gemini-3-flash-preview', 'minimal'],
-  ['gemini-3.1-pro-preview', 'low'],
-  ['gemini-3.1-pro-preview-customtools', 'low'],
-  ['gemini-3.1-flash-lite', 'minimal'],
-  ['gemini-3.1-flash-lite-preview', 'minimal'],
-  ['gemini-3.5-flash', 'minimal'],
-  ['gemini-3.5-flash-lite', 'minimal'],
-  ['gemini-3.6-flash', 'minimal'],
-  // L4 live evidence: Interactions gemini-3.7-flash accepts low/medium/high,
-  // but rejects minimal. Keep this exact entry isolated from legacy aliases.
-  ['gemini-3.7-flash', 'low'],
-  // Current-model live evidence: gemini-3.8-flash has the same low floor.
-  ['gemini-3.8-flash', 'low'],
-]);
+const LOW_TO_HIGH = ['low', 'medium', 'high'] as const;
+const MINIMAL_TO_HIGH = ['minimal', ...LOW_TO_HIGH] as const;
 
-const GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE = new Set([
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash',
-]);
+/**
+ * Models that take a named thinking level and can't turn thinking off, by exact
+ * ID. Any other model gets the Gemini 2.x token-budget shape.
+ */
+const GEMINI_LEVEL_MODELS: Readonly<Record<string, GeminiLevelModel>> = {
+  'gemini-3-pro-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3-flash-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.1-pro-preview': { levels: LOW_TO_HIGH },
+  'gemini-3.1-pro-preview-customtools': { levels: LOW_TO_HIGH },
+  'gemini-3.1-flash-lite': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.1-flash-lite-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.5-flash': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.5-flash-lite': { levels: MINIMAL_TO_HIGH, noSamplingOrPrefill: true },
+  'gemini-3.6-flash': { levels: MINIMAL_TO_HIGH, noSamplingOrPrefill: true },
+  // Live evidence: 3.7 and 3.8 Flash reject 'minimal'.
+  'gemini-3.7-flash': { levels: LOW_TO_HIGH },
+  'gemini-3.8-flash': { levels: LOW_TO_HIGH },
+};
 
-/** Check whether this exact descriptor uses thinkingLevel rather than thinkingBudget. */
-function isGemini3x(model: string): boolean {
-  return GEMINI_3X_MIN_THINKING_LEVEL.has(model);
+function geminiLevelModel(model: string): GeminiLevelModel | undefined {
+  return Object.hasOwn(GEMINI_LEVEL_MODELS, model) ? GEMINI_LEVEL_MODELS[model] : undefined;
 }
 
 /**
- * Map thinkingBudget to Gemini thinkingLevel.
- *
- * Gemini 3.x uses `thinkingLevel` (string enum: 'low' | 'medium' | 'high').
- * Gemini 2.x uses `thinkingBudget` (integer token count).
- * Budget form `{ budgetTokens }` maps to nearest `thinkingLevel` on 3.x,
- * exact `thinkingBudget` on 2.x.
+ * Map a token budget to the nearest thinking level. These three levels are
+ * accepted by every model in {@link GEMINI_LEVEL_MODELS}.
  */
-function budgetToThinkingLevel(budgetTokens: number): string {
+function budgetToThinkingLevel(budgetTokens: number): GeminiThinkingLevel {
   if (budgetTokens <= 1024) return 'low';
   if (budgetTokens <= 5000) return 'medium';
   return 'high';
-}
-
-/** Get the minimum supported thinkingLevel for a 3.x model. */
-function minThinkingLevel(model: string): string {
-  return GEMINI_3X_MIN_THINKING_LEVEL.get(model) ?? 'minimal';
 }
 
 /**
@@ -727,14 +719,14 @@ function minThinkingLevel(model: string): string {
  * Gemini has two request shapes with different native fields for the SAME
  * portable knobs: the Interactions endpoint always speaks `thinking_level`
  * (even for 2.x), while `generateContent` speaks `thinkingConfig.thinkingLevel`
- * on 3.x and `thinkingConfig.thinkingBudget` on 2.x. This carries the rendering
- * for both so the mapping lives in exactly one place — including for
- * `effortResolution`, which must report what the request builders will send.
+ * on level-based models and `thinkingConfig.thinkingBudget` on 2.x. This carries
+ * the rendering for both so the mapping lives in exactly one place — including
+ * for `effortResolution`, which must report what the request builders will send.
  */
 type GeminiThinkingResolution = {
   /** `generation_config.thinking_level` for the Interactions endpoint. */
   interactionLevel: string | undefined;
-  /** `thinkingConfig.thinkingLevel` for `generateContent` (3.x models). */
+  /** `thinkingConfig.thinkingLevel` for `generateContent` (level-based models). */
   thinkingLevel: string | undefined;
   /** `thinkingConfig.thinkingBudget` for `generateContent` (2.x models). */
   thinkingBudget: number | undefined;
@@ -748,23 +740,23 @@ type GeminiThinkingResolution = {
  * Map the portable thinking knobs onto Gemini's native controls. Pure; the
  * single source of truth for both request builders and `effortResolution`.
  *
- * Clamps reported (R7a): only where the *unified* effort cannot be honored —
- * 3.x `'none'` (thinking cannot be disabled at all, so the model's minimum
- * level is sent) and 3.x `'xhigh'`/`'max'` (3.x caps at `'high'`). A 2.x model
- * disabling thinking honors the request exactly and is not a clamp.
+ * Clamps reported (R7a): only where the *unified* effort cannot be honored on a
+ * level-based model — `'none'` becomes the lowest accepted level, and an effort
+ * above the model's range becomes the highest. A 2.x model disabling thinking
+ * honors the request exactly and is not a clamp.
  */
 function resolveGeminiThinking(
   model: string,
   resolved: ResolvedThinkingOptions,
 ): GeminiThinkingResolution {
-  const is3x = isGemini3x(model);
+  const levels = geminiLevelModel(model)?.levels;
 
   if (resolved.thinkingDisabled) {
-    const minLevel = minThinkingLevel(model);
-    if (is3x) {
+    if (levels) {
+      const lowest = levels[0];
       return {
-        interactionLevel: minLevel,
-        thinkingLevel: minLevel,
+        interactionLevel: lowest,
+        thinkingLevel: lowest,
         thinkingBudget: undefined,
         attachThoughts: false,
         // A `thinkingBudget: 0` disable has no unified effort to report against;
@@ -772,8 +764,8 @@ function resolveGeminiThinking(
         clamp:
           resolved.effort === 'none'
             ? {
-                effective: minLevel,
-                cause: `Gemini 3.x models cannot disable thinking; using the model minimum thinking level '${minLevel}'`,
+                effective: lowest,
+                cause: `${model} cannot disable thinking; using its lowest thinking level '${lowest}'`,
               }
             : undefined,
       };
@@ -791,17 +783,18 @@ function resolveGeminiThinking(
     const level = budgetToThinkingLevel(budget);
     return {
       interactionLevel: level,
-      thinkingLevel: is3x ? level : undefined,
-      thinkingBudget: is3x ? undefined : budget,
+      thinkingLevel: levels ? level : undefined,
+      thinkingBudget: levels ? undefined : budget,
       attachThoughts: resolved.includeThoughts,
     };
   }
 
   if (resolved.activeEffort) {
     const effort = resolved.activeEffort;
-    const budget = THINKING_BUDGETS[effort] ?? 5000;
-    if (is3x) {
-      const level = THINKING_LEVELS[effort] ?? 'medium';
+    if (levels) {
+      // Every model accepts low through high, so an unaccepted effort is always
+      // above the range and its nearest level is the highest one.
+      const level = levels.find((accepted) => accepted === effort) ?? levels[levels.length - 1];
       return {
         interactionLevel: level,
         thinkingLevel: level,
@@ -812,10 +805,11 @@ function resolveGeminiThinking(
             ? undefined
             : {
                 effective: level,
-                cause: `Gemini 3.x thinking levels cap at 'high'; effort '${effort}' maps to '${level}'`,
+                cause: `${model} thinking levels stop at '${level}'; effort '${effort}' maps to '${level}'`,
               },
       };
     }
+    const budget = THINKING_BUDGETS[effort] ?? 5000;
     return {
       interactionLevel: budgetToThinkingLevel(budget),
       thinkingLevel: undefined,
@@ -945,10 +939,9 @@ export class GeminiProvider implements Provider {
     return 'lossy';
   }
 
-  /** Report a clamped `effort` (R7a). Gemini 3.x cannot disable thinking and
-   *  caps at `'high'`, so `'none'`, `'xhigh'` and `'max'` are not honored
-   *  verbatim there. Everything else — including 2.x disabled thinking — is
-   *  sent as asked, so there is nothing to report. */
+  /** Report a clamped `effort` (R7a): one outside the levels the model accepts
+   *  (see `GEMINI_LEVEL_MODELS`). Everything else — including 2.x disabled
+   *  thinking — is sent as asked, so there is nothing to report. */
   effortResolution(
     options: Pick<
       ChatOptions,
@@ -1034,7 +1027,7 @@ export class GeminiProvider implements Provider {
     if (hasRichGeminiMessages(messages)) return this.chatInteraction(messages, options);
     const body = this.buildRequestBody(messages, options);
     const pricingContext = this.pricingContext(this.requestModel(options), body);
-    this.assertSafeGemini3Continuation(messages, pricingContext.model);
+    this.assertSafeContinuation(messages, pricingContext.model);
     const headers = this.buildHeaders(await this.resolveKey());
 
     const recorder = new CallTimingRecorder(options.requestLifecycle);
@@ -1082,7 +1075,7 @@ export class GeminiProvider implements Provider {
     }
     const body = this.buildRequestBody(messages, options);
     const pricingContext = this.pricingContext(this.requestModel(options), body);
-    this.assertSafeGemini3Continuation(messages, pricingContext.model);
+    this.assertSafeContinuation(messages, pricingContext.model);
     const headers = this.buildHeaders(await this.resolveKey());
 
     const recorder = new CallTimingRecorder(options.requestLifecycle);
@@ -1854,11 +1847,12 @@ export class GeminiProvider implements Provider {
       : options.model;
   }
 
-  private assertSafeGemini3Continuation(messages: ChatMessage[], model: string): void {
+  private assertSafeContinuation(messages: ChatMessage[], model: string): void {
     // Map into fresh request objects before inspecting the terminal turn. This
     // treats an empty assistant message as absent, does not mutate the caller's
     // history, and catches an actual model/tool-call continuation prefill.
-    if (GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE.has(model)) {
+    const levelModel = geminiLevelModel(model);
+    if (levelModel?.noSamplingOrPrefill) {
       const mapped = this.mapMessages(messages.filter((message) => message.role !== 'system'));
       if (mapped.at(-1)?.role === 'model') {
         throw new Error(
@@ -1867,7 +1861,7 @@ export class GeminiProvider implements Provider {
       }
     }
 
-    if (!isGemini3x(model)) return;
+    if (!levelModel) return;
 
     const replayedNativeCallIds = new Set<string>();
     for (const message of messages) {
@@ -2016,10 +2010,7 @@ export class GeminiProvider implements Provider {
 
     const generationConfig: Record<string, unknown> = {};
 
-    if (
-      options.temperature !== undefined &&
-      !GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE.has(requestModel)
-    ) {
+    if (options.temperature !== undefined && !geminiLevelModel(requestModel)?.noSamplingOrPrefill) {
       generationConfig.temperature = options.temperature;
     }
     if (options.maxTokens !== undefined) {
@@ -2046,7 +2037,7 @@ export class GeminiProvider implements Provider {
     }
 
     // Map effort/thinkingBudget/includeThoughts to Gemini's thinkingConfig.
-    // `generateContent` is level-based on 3.x and budget-based on 2.x; the
+    // `generateContent` is budget-based on 2.x and level-based after it; the
     // shared resolver decides which, so both endpoints stay in step.
     const thinkingPlan = resolveGeminiThinking(requestModel, resolveThinkingOptions(options));
     const thinkingConfig: Record<string, unknown> = {};

@@ -8,6 +8,7 @@ export default defineConfig({
     env: loadLiveIntegrationEnv(),
     include: [
       'src/__tests__/integration-latest-models.test.ts',
+      'src/__tests__/integration-frontier-models.test.ts',
       'src/__tests__/integration-frontier-gemini.test.ts',
     ],
     testTimeout: 180_000,

@@ -6,6 +6,7 @@ import { agent } from '../agent.js';
 import { WorkflowContext } from '../context.js';
 import { UnsupportedModelInputError } from '../errors.js';
 import { assertSafeProviderBaseUrl } from '../http-transport.js';
+import { GeminiProvider } from '../providers/gemini.js';
 import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import { TranscriptionProviderRegistry } from '../providers/transcription-registry.js';
@@ -1131,9 +1132,9 @@ describe('multimodal local L6: preflight', () => {
   });
 
   it('[L12] rejects a direct Gemini image URL before dispatch', () => {
-    const { provider } = new ProviderRegistry().resolve(`google:${LIVE_MODELS.gemini}`);
+    const provider = new GeminiProvider({ apiKey: 'not-used' });
     expect(() =>
-      provider.validateInput?.({
+      provider.validateInput({
         model: LIVE_MODELS.gemini,
         input: input({ type: 'url', url: HTTPS_IMAGE, mediaType: 'image/png' }),
         history: [],

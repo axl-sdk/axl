@@ -304,7 +304,7 @@ const reasoner = agent({
 
 // Explicit thinking budget (in tokens — supported on Gemini 2.x and Anthropic)
 const budgetReasoner = agent({
-  model: 'google:gemini-2.5-pro',
+  model: 'google:gemini-2.5-flash-lite',
   system: 'Think step by step.',
   thinkingBudget: 5000,
 });

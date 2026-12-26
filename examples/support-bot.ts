@@ -48,7 +48,7 @@ const shippingBot = agent({
 // ── Triage — a cheap model whose only job is to route ─────────────────
 const triageBot = agent({
   name: 'TriageBot',
-  model: 'openai-responses:gpt-5-mini',
+  model: 'openai-responses:gpt-6-luna',
   system: `Route the customer to the right specialist:
 - BillingBot: billing, payments, invoices, credits
 - ShippingBot: shipping, delivery, tracking, addresses`,

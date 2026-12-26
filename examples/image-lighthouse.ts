@@ -8,7 +8,7 @@ const screenshotBytes = readFileSync(
   new URL('../docs/assets/studio-playground.png', import.meta.url),
 );
 
-const model = process.env.IMAGE_MODEL ?? 'openai-responses:gpt-4o-mini';
+const model = process.env.IMAGE_MODEL ?? 'openai-responses:gpt-6-luna';
 
 const screenshot: ModelInput = [
   { type: 'text', text: 'Inspect this UI screenshot fixture.' },
@@ -40,13 +40,14 @@ const verifier = agent({
 const finding = await analyst.ask(screenshot, {
   schema: Finding,
   maxTokens: 100,
-  temperature: 0,
+  // Keeps the small output limit for the answer rather than reasoning.
+  effort: 'none',
   retries: 1,
 });
 
 const verification = await verifier.ask(
   `Verify this image finding and state whether it is plausible: ${JSON.stringify(finding)}`,
-  { maxTokens: 80, temperature: 0 },
+  { maxTokens: 80, effort: 'none' },
 );
 
 console.log({ model, finding, verification });

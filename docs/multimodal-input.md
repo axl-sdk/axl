@@ -334,7 +334,7 @@ import { agent } from '@axlsdk/axl';
 
 const listener = agent({
   name: 'sound-analyst',
-  model: 'openrouter:google/gemini-2.5-flash',
+  model: 'openrouter:google/gemini-3.5-flash-lite',
   system: 'Describe what you hear. Do not transcribe.',
 });
 
@@ -497,7 +497,7 @@ IMAGE_MODEL=openai-responses:gpt-5.6 npm run image-lighthouse
 IMAGE_MODEL=anthropic:claude-haiku-5-5 npm run image-lighthouse
 IMAGE_MODEL=google:gemini-3.8-flash npm run image-lighthouse
 # Representative OpenRouter transport certification path (not an allowlist):
-IMAGE_MODEL=openrouter:openai/gpt-4o-mini npm run image-lighthouse
+IMAGE_MODEL=openrouter:openai/gpt-6-luna npm run image-lighthouse
 ```
 
 Set the matching `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, or

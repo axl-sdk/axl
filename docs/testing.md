@@ -585,7 +585,7 @@ const scorers = [
 ];
 const config = defineEval({ workflow: 'captured', dataset: captured, scorers });
 const rescored = await runEval(config, recordedModelCall(), runtime);
-const replayed = await runEval(config, replayModelCall({ model: 'openai:gpt-4o' }), runtime);
+const replayed = await runEval(config, replayModelCall({ model: 'openai:gpt-6-luna' }), runtime);
 ```
 
 Both executors return a `ModelCallOutput`: `content`, parsed `json` when the
@@ -662,7 +662,10 @@ pnpm test:integration           # routine cross-provider contract coverage
 pnpm test:integration:frontier  # paid exact newest-model certification
 ```
 
-The routine gate uses inexpensive models and excludes the current-model matrix. Run the
+The routine gate uses inexpensive models and excludes the current-model matrix. Most of its
+model IDs are named by role in
+[`live-models.ts`](../packages/axl/src/__tests__/live-models.ts), so replacing a retired
+model is a one-line change. Run the
 frontier gate when the catalog changes and before release; it checks exact IDs, streaming,
 tool continuation, usage, and pricing. Static-priced calls must report positive cost, while
 response-priced providers may report a nonnegative total. Record catalog changes in a dated,
@@ -708,9 +711,10 @@ AXL_MULTIMODAL_LIVE=1 ANTHROPIC_IMAGE_FILE_ID=file_... pnpm --filter @axlsdk/axl
 AXL_MULTIMODAL_LIVE=1 AXL_ANTHROPIC_TEMP_FILE=1 pnpm --filter @axlsdk/axl exec vitest run --config vitest.integration.config.ts src/__tests__/integration-multimodal-input.test.ts -t '\[L3\]'
 ```
 
-The tests use `gpt-4o-mini`, `claude-sonnet-4-5`, `gemini-3.7-flash`, and the
-representative OpenRouter `openai/gpt-4o-mini`, each with the checked-in Studio
-screenshot and low output token limit. The OpenRouter row certifies Axl's
+The tests take their model IDs from
+[`live-models.ts`](../packages/axl/src/__tests__/live-models.ts), the shared list
+for live tests, and use the checked-in Studio screenshot with a low output token
+limit. The OpenRouter row certifies Axl's
 generic transport, not the OpenRouter catalog; model/route capability remains
 upstream. On a normal successful path, the native blocking rows make six logical
 model invocations, eight with L3 configured, and nine with the optional L5

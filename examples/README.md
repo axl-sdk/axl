@@ -27,7 +27,7 @@ export OPENAI_API_KEY=sk-...   # or swap the model for a provider you have a key
 | [`quickstart.ts`](./quickstart.ts) | `npm run quickstart` | A tool, an agent, a workflow — the tool-calling loop end to end. |
 | [`consensus.ts`](./consensus.ts) | `npm run consensus` | `spawn` 5 parallel attempts, then majority `vote` on the answer. |
 | [`support-bot.ts`](./support-bot.ts) | `npm run support-bot` | Triage agent with `handoffs` to specialists, each with scoped tools. |
-| [`image-lighthouse.ts`](./image-lighthouse.ts) | `IMAGE_MODEL=openai-responses:gpt-4o-mini npm run image-lighthouse` | Ordered image input, structured visual finding, and a second-agent verification. |
+| [`image-lighthouse.ts`](./image-lighthouse.ts) | `IMAGE_MODEL=openai-responses:gpt-6-luna npm run image-lighthouse` | Ordered image input, structured visual finding, and a second-agent verification. |
 
 Or run any file directly: `npx tsx quickstart.ts`.
 

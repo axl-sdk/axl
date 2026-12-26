@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **DeepSeek, Groq and Mistral prices are current.** Groq's `gpt-oss` models and `deepseek-v4-pro` cost up to twice what Axl reported or more, so budgets allowed too much spend. DeepSeek Flash, which had no cost at all, is priced, and so are DeepSeek's peak hours and Groq's `qwen/qwen3.8-27b`. Expect higher reported costs. The Llama models Groq retired no longer have a price.
+- **DeepSeek, Groq and Mistral prices are current.** Groq's `gpt-oss` input cost about twice what Axl reported, and `deepseek-v4-pro` at least 1.5 times as much, so budgets allowed too much spend. DeepSeek Flash, which had no cost at all, is priced, and so are DeepSeek's peak hours and Groq's `qwen/qwen3.8-27b`. Expect higher reported costs. The Llama models Groq retired no longer have a price.
 - **Gemini calls that spend their whole output limit on thinking are counted.** Google bills them, but Axl recorded no tokens and no cost, and didn't mark the budget `unpriced`.
 - **A slow answer is no longer requested and billed up to three times.** When a non-streaming call got no response for five minutes, Node gave up and Axl sent it again, up to twice, while the provider could still be working on the first one. It is now sent once. The error explains the limit, and the budget is marked `unpriced`. Use streaming for answers that take this long.
 - **`gpt-5.6-sol` and `gpt-5.6` cost is no longer too low.** OpenAI's launch price ended. Axl now uses the current $5 input / $30 output per million tokens, with $0.50 cached input and $6.25 cache writes.
@@ -1715,7 +1715,7 @@ for await (const e of stream.stringStream({ path: '/summary' })) {
 ```
 
 - **`stream.stringStream(opts?)` / `ctx.events.stringStream(opts?)`.** Listener-based view yielding `StringStreamEvent` (`{ askId, agent?, path, delta, accumulated, attempt }`). `path` is an RFC 6901 JSON Pointer (`/summary`, `/sources/0/title`); filter by `path` and/or `askId`. Bind your UI to `accumulated` for typewriter UX. Late subscribers see current state on first iteration; doesn't race the main iterator.
-- **`stringStreamFromEvents(source, opts?)`** for browser SPAs consuming raw events over WebSocket / SSE — same API, pure ECMAScript, zero Node deps, in its own tree-shakeable module. [Recipe in the observability docs](./docs/observability.md#recipe-typewriter-rendering-on-the-wire-browser-spa).
+- **`stringStreamFromEvents(source, opts?)`** for browser SPAs consuming raw events over WebSocket / SSE — same API, pure ECMAScript, zero Node deps, in its own tree-shakeable module. [Recipe in the observability docs](./docs/observability.md#recipe-typewriter-rendering-on-an-authorized-wire-trusted-browseroperator-client).
 - **New `string_delta` AxlEvent variant** — the wire primitive behind the views (`data: { path, delta }` per chunk). Stream-only (never persisted to `ExecutionInfo.events`). New exports: `StringDeltaData`, `StringStreamEvent`, `StringStreamFilter`.
 
 **Heads up:** typewriter renders on the leaf agent, not a router — agents with `handoffs` don't emit `string_delta` (handoffs are tools, and streaming gates off when tools are bound). The schema root must be an object (`z.array(...)` is gated off — wrap it). Paths must start with `/` (`path: 'summary'` throws). Subscribe before the first `ctx.ask()` — the streaming path activates only when an observer is already present (`const events = ctx.events;` on the handler's first line).

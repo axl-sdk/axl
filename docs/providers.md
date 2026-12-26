@@ -9,16 +9,9 @@ also pauses every call on the same account and model and retries on its own budg
 OpenAI's, Anthropic's, and Gemini's own endpoints an identifiable quota or spend-cap `429` fails fast instead; see
 [Rate limiting](#rate-limiting).
 
-The base catalog and pricing were reviewed against first-party documentation on
-August 3, 2026; native image transport was refreshed on September 2, and the
-GPT-6, Claude Opus 5.5, and Gemini 3.8 Flash contracts were checked on September 25,
-Claude Haiku 5.5 and Sonnet 5.5 on October 7, and GPT-6.1 Sol on October 15.
-Exact known
-IDs receive their documented parameter and pricing behavior. Other IDs may pass
-through to the provider but remain unpriced and do not inherit model-specific
-behavior. See the [catalog verification](./verification/latest-provider-models-2026-08-03.md),
-[native image refresh](./verification/native-image-catalog-2026-09-02.md), and
-[frontier refresh verification](./verification/frontier-model-refresh-2026-09-25.md).
+Axl knows the settings and prices of the exact model IDs listed below. Any other ID is passed
+to the provider as is, but Axl can't report its cost or apply model-specific rules. Dated
+live-test results are in [`docs/verification/`](./verification/).
 
 ## Choosing a model
 
@@ -206,23 +199,14 @@ format cannot represent these rates; native OpenAI adapters use the detailed
 catalog in [`openai.ts`](../packages/axl/src/providers/openai.ts).
 
 See OpenAI's [model guide](https://developers.openai.com/api/docs/guides/latest-model)
-and [pricing](https://developers.openai.com/api/docs/pricing). Axl's
-[GPT-6.1 Sol live verification](./verification/gpt-61-sol-2026-10-15.md)
-covers GPT-6.1 Sol, and the
-[December 2026 verification](./verification/model-refresh-2026-12.md) covers
-GPT-6.1 Terra, 6.2 and 6.3.
-Earlier GPT-6 results are in the
-[frontier verification record](./verification/frontier-model-refresh-2026-09-25.md)
-and [follow-up](./verification/frontier-owner-remediation-2026-09-26.md).
-Cost estimates have not been checked against invoices.
+and [pricing](https://developers.openai.com/api/docs/pricing). Live results:
+[GPT-6.1 Terra, 6.2 and 6.3](./verification/model-refresh-2026-12.md),
+[GPT-6.1 Sol](./verification/gpt-61-sol-2026-10-15.md), and
+[GPT-6](./verification/frontier-model-refresh-2026-09-25.md)
+([follow-up](./verification/frontier-owner-remediation-2026-09-26.md)). Cost estimates have
+not been checked against invoices.
 
 ## Anthropic
-
-Anthropic accepts image input through native content blocks. It has **no audio
-content block** in the current Messages API, so an `InputAudioPart` on
-`anthropic:` is a zero-request `UnsupportedModelInputError` with
-`modality: 'audio'`. The same holds for `openai-responses:`, where OpenAI
-documents text and image inputs only. Neither ever falls back to transcription.
 
 ```
 anthropic:claude-fable-5-2      # Highest-capability Claude; thinking always on
@@ -242,6 +226,9 @@ anthropic:claude-opus-4-6
 anthropic:claude-sonnet-4-6
 anthropic:claude-haiku-4-5
 ```
+
+Claude accepts images but not recorded audio: an `InputAudioPart` fails with
+`UnsupportedModelInputError` before any request is sent.
 
 ### Comparing the current Claude models
 
@@ -315,15 +302,15 @@ before it is unchanged. Axl handles this for you in most cases.
   Only `'error'` and `'drop_block'` are accepted; any other value is rejected
   before dispatch.
 
-**What is verified.** Live-verified: same-prefix replay, both Opus/Fable switch
-directions, edited system, tool, and message prefixes, the native `error` opt-out,
-streamed reset, a compacted tool exchange, and reuse of a remembered summary across
-two executions with reasoning kept (see the
-[frontier](./verification/frontier-model-refresh-2026-09-25.md),
-[session summary](./verification/session-summary-coverage-2026-09-25.md), and
-[remediation](./verification/frontier-owner-remediation-2026-09-26.md) records).
-This does not promise reasoning continuity across restarts or prompt and tool
-changes. Live calls used `low` and `max`; other levels have adapter coverage.
+Reasoning isn't guaranteed to survive a restart or a change to the prompt or tools. The tested
+cases are in the [frontier](./verification/frontier-model-refresh-2026-09-25.md),
+[session summary](./verification/session-summary-coverage-2026-09-25.md),
+[remediation](./verification/frontier-owner-remediation-2026-09-26.md) and
+[December 2026](./verification/model-refresh-2026-12.md) records.
+
+Switching models keeps stored thinking blocks, since a compatible model may read them later.
+Axl doesn't turn on Anthropic's model fallbacks. If a response says a fallback model served it,
+the ask fails and nothing is saved.
 
 **With thinking off (Sonnet 5.5 and Haiku 5.5).** Anthropic accepts `block_binding`
 only with adaptive thinking, so Axl replays signed blocks unchanged and sends
@@ -342,33 +329,18 @@ drops them silently.
 
 ### Anthropic pricing notes
 
-Dollars per million tokens, from
-[Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing):
+Axl prices the models above from
+[Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing). The rates
+are in [`anthropic.ts`](../packages/axl/src/providers/anthropic.ts), and cache multipliers are
+[below](#anthropic--observable-cache-read-and-write-ttls). Calls that
+Anthropic bills another way, such as fast mode, report no cost, which means unknown, not free.
 
-| Models | Input | Output | Cache read | Cache write (5 min / 1 hour) |
-|---|---|---|---|---|
-| Fable 5.2, Mythos 5.2 | $8 | $40 | $0.20 | $10 / $16 |
-| Opus 5.6, Opus 5.5 | $4 | $20 | $0.20 | $5 / $8 |
-| Sonnet 5.6, Sonnet 5.5 | $2 | $10 | $0.10 | $2.50 / $4 |
-
-Unmodeled billing modes remain unpriced. Haiku 5.5 has two rate cards: $0.10 input / $0.50 output when the
-prompt is at most 100,000 tokens, and $0.50 / $2.50 above that. On the higher
-card every component of the call is billed at the higher rate, output included.
-Both cards use a 10% cache read and the standard 1.25x / 2x cache writes.
-
-One rule is an estimate, chosen so Axl never understates cost: Anthropic does
-not say which tokens count toward Haiku 5.5's 100,000-token split. Axl counts
-uncached input, cache reads, and both cache-write TTLs, but not output. If
-invoices show that cache reads or writes do not count, cache-heavy prompts near
-the split are over-estimated, and the rule should be narrowed.
-
-`claude-mythos-5-1` and `claude-mythos-5` are priced but have no capability entry:
-they are limited-availability models whose per-model thinking semantics are not
-published, so Axl passes their requests through unmodified rather than inferring a
-request shape it cannot verify. Their cost is still reported. Because Axl prices
-them, requesting an `effort` on them emits a `provider_diagnostic` with
-`effective: 'unset'`: the setting had no effect. The same goes for any Claude or
-OpenAI model this version of Axl doesn't recognize.
+- **Haiku 5.5 costs five times more above 100,000 prompt tokens**, output included. Anthropic
+  doesn't say which tokens count toward the split. Axl counts uncached input, cache reads and
+  cache writes, so a cache-heavy prompt near the split may be overestimated.
+- **`claude-mythos-5` and `claude-mythos-5-1` are priced, but `effort` has no effect on them.**
+  Their thinking rules aren't published, so Axl sends requests unmodified and
+  [reports the ignored effort](#seeing-a-clamp-at-runtime).
 
 ### Migrating from older Claude models
 
@@ -421,25 +393,14 @@ answered, which is also in `responseModel`.
 `gemini-3-pro-preview`, `gemini-3.1-flash-lite-preview` and Gemini 2.0 have shut down. See
 [Gemini deprecations](https://ai.google.dev/gemini-api/docs/deprecations).
 
-For exact `gemini-3.6-flash`, `gemini-3.7-flash`, and `gemini-3.8-flash`, direct
-Standard token estimates use Google's published promotional input/cache-read/output
-rates of $0.75/$0.075/$3.75 per million tokens through 2026-12-31 UTC, then
-$1.50/$0.15/$7.50 beginning 2027-01-01 UTC. Axl selects the rate at dispatch
-of the returned transport attempt, after any rate-governor or retry wait, and
-keeps it for that attempt's result or stream. Non-Standard tiers and unmodeled
-charges remain unpriced. The published 2027-01-01 successor rate is encoded
-ahead of its effective date and is re-verified against Google's pricing page
-before any release cut on or after 2026-12-01 (see `.claude/rules/releasing.md`).
-The [Google price page](https://ai.google.dev/gemini-api/docs/pricing) does not
-establish a distinct recorded-audio input rate for 3.8 Flash, so calls with
-positive audio tokens remain unpriced. The
-[3.8 model card](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash)
-lists video and PDF input upstream; Axl's public `ModelInput` currently covers
-text, image, and recorded audio only. Selected exact 3.8 live calls accepted
-GenerateContent text, schema, tools, and streaming plus Interactions image
-and recorded audio. The audio response reported positive input tokens and
-remains unpriced. See the [dated verification record](./verification/frontier-model-refresh-2026-09-25.md)
-for the tested combinations and remaining limits.
+**Gemini 3.6, 3.7 and 3.8 Flash double in price on January 1, 2027 (UTC).** Axl uses the
+promotional rate until then and switches by itself, based on when each request is sent. Rates are
+on [Google's pricing page](https://ai.google.dev/gemini-api/docs/pricing). Google doesn't
+publish a recorded-audio rate for 3.6 and 3.8 Flash, so Axl can't report a cost for those calls.
+
+Axl accepts text, images and recorded audio on Gemini, but not video or PDF. See the
+[live results for 3.8 Flash](./verification/frontier-model-refresh-2026-09-25.md) and
+[for Gemini 4](./verification/model-refresh-2026-12.md).
 
 Gemini [requires every `functionResponse.response` to be a JSON
 object](https://ai.google.dev/api/generate-content#FunctionResponse). Axl parses canonical
@@ -1266,7 +1227,7 @@ All model parameters are configurable on `AgentConfig` (agent-level defaults) an
 
 ```typescript
 const reasoner = agent({
-  model: 'anthropic:claude-opus-5-5',
+  model: 'anthropic:claude-opus-5-6',
   system: 'Solve complex problems step by step.',
   effort: 'high',   // works across all providers
 });
@@ -1295,7 +1256,7 @@ const solution = await ctx.ask(reasoner, problem, { effort: 'low' });
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `temperature` | provider default | Controls randomness (0.0–2.0) on models that accept sampling. Dropped automatically where the model rejects it: OpenAI reasoning models while reasoning (GPT-6 unless effort is `none`, GPT-5.6 on Responses always), Claude 5.x and Opus 4.7/4.8, Gemini 4, Helium, 3.5 Flash-Lite and 3.6 Flash, and Claude 4.6 while thinking. See each provider section for details. |
-| `maxTokens` | `4096`; `16384` on Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, Gemini 4 and Helium | Maximum output tokens per call, reasoning included. |
+| `maxTokens` | `4096`, or `16384` on [some always-thinking models](./api-reference.md#agentconfig) | Maximum output tokens per call, reasoning included. |
 | `effort` | — | Unified effort level controlling reasoning depth across all providers (see below). |
 | `thinkingBudget` | — | Explicit thinking token budget (advanced). Overrides effort-based allocation. `0` disables thinking only where the model permits it; always-on Claude models use adaptive thinking at `low`, and Sonnet 5.5 / Haiku 5.5 keep adaptive thinking above effort `high`. |
 | `includeThoughts` | — | Return reasoning summaries in responses. Supported on OpenAI Responses API and Gemini. No-op on Anthropic. |
@@ -1304,7 +1265,7 @@ const solution = await ctx.ask(reasoner, problem, { effort: 'low' });
 
 ### `effort`
 
-The `effort` parameter provides a unified way to control reasoning depth across all providers. Values: `'none'` | `'low'` | `'medium'` | `'high'` | `'xhigh'` | `'max'`. Exact model and endpoint capabilities decide whether a tier is sent, clamped, or omitted. GPT-5.6 accepts native `'max'` on Responses; Chat Completions caps it to `'xhigh'`. Every clamp is reported through a `provider_diagnostic` event — see [Seeing a clamp at runtime](#seeing-a-clamp-at-runtime). Claude 5 accepts native `'max'`; older families retain their documented caps.
+The `effort` parameter provides a unified way to control reasoning depth across all providers. Values: `'none'` | `'low'` | `'medium'` | `'high'` | `'xhigh'` | `'max'`. If a model doesn't have the level you ask for, Axl sends the nearest one it does have and [tells you](#seeing-a-clamp-at-runtime).
 
 ```typescript
 // Most users — just effort:
@@ -1361,7 +1322,7 @@ agent({ model: 'google:gemini-helium', effort: 'high', includeThoughts: true });
 | **Anthropic** (Opus 4.8 / 4.7) | disabled | adaptive + `effort: 'low'` | adaptive + `effort: 'medium'` | adaptive + `effort: 'high'` | adaptive + `effort: 'xhigh'` | adaptive + `effort: 'max'` | manual `budget_tokens` |
 | **Anthropic** (4.6) | disabled | adaptive + `effort: 'low'` | adaptive + `effort: 'medium'` | adaptive + `effort: 'high'` | capped to `'high'`◊ | adaptive + `effort: 'max'`† | manual `budget_tokens` |
 | **Anthropic** (4.5) | disabled | `output_config.effort: 'low'` | `output_config.effort: 'medium'` | `output_config.effort: 'high'` | capped to `'high'`◊ | capped to `'high'` | manual `budget_tokens` |
-| **Anthropic** (older) | disabled | `budget_tokens: 1024` | `budget_tokens: 5000` | `budget_tokens: 10000` | `budget_tokens: 10000`◊ | `budget_tokens: 30000` | exact budget |
+| **Anthropic** (older) | disabled | `budget_tokens: 1024` | `budget_tokens: 5000` | `budget_tokens: 10000` | capped to `'high'`◊ | capped to `'high'` | exact budget |
 | **Gemini** (4 Neon, 4 Hydrogen, Helium) | model minimum‡ | `thinkingLevel: 'low'` | `thinkingLevel: 'medium'` | `thinkingLevel: 'high'` | `thinkingLevel: 'xhigh'` | capped to `'xhigh'` | nearest `thinkingLevel`, up to `'high'` |
 | **Gemini** (3.x, 4 Carbon) | model minimum‡ | `thinkingLevel: 'low'` | `thinkingLevel: 'medium'` | `thinkingLevel: 'high'` | `thinkingLevel: 'high'`◊ | `thinkingLevel: 'high'` | nearest `thinkingLevel` |
 | **Gemini** (2.x) | `thinkingBudget: 0` | `thinkingBudget: 1024` | `thinkingBudget: 5000` | `thinkingBudget: 10000` | `thinkingBudget: 16384` | `thinkingBudget: 24576`§ | exact budget |
@@ -1403,49 +1364,39 @@ and `'minimal'` for Helium and the other 3.x models.
 
 #### Seeing a clamp at runtime
 
-Every clamp in the table above is reported: the runtime emits one
-`provider_diagnostic { kind: 'effort_clamped' }` event per ask with the requested and
-effective levels and a cause, plus a deduped `console.warn`. See
-[observability.md#provider-diagnostics](observability.md#provider-diagnostics).
+When Axl sends a different level than you asked for, it emits one
+`provider_diagnostic { kind: 'effort_clamped' }` event per ask with the requested and effective
+levels and the cause, and logs a warning. See
+[Provider diagnostics](observability.md#provider-diagnostics).
 
-| Provider | Requested | Sent as |
-|---|---|---|
-| Gemini 3.x, Gemini 4, Helium | `'none'` | model minimum thinking level |
-| Gemini 3.x, Gemini 4 Carbon | `'xhigh'`, `'max'` | `'high'` |
-| Gemini 4 Neon, 4 Hydrogen, Helium | `'max'` | `'xhigh'` |
-| Claude or OpenAI models Axl doesn't recognize | any level | nothing (`effective: 'unset'`) |
-| OpenAI Chat Completions | `'max'` | `'xhigh'` |
-| OpenAI Chat / Responses | `'none'` (pre-5.1), `'xhigh'` (sub-5.2), any level on `gpt-5-pro` | `'minimal'`, `'high'`, `'high'` |
-| Anthropic | a level the model's `output_config.effort` does not support | nearest supported level |
-| Anthropic | `'none'` on models that cannot disable thinking (Opus 5.5 and 5.6, Sonnet 5.6, Fable, Mythos 5.2) | adaptive `'low'` |
-| Anthropic legacy `budget_tokens` models | `'xhigh'`, `'max'` | the `'high'` tier's budget |
-
-An explicit `thinkingBudget` overrides `effort` by design and is not reported as a clamp.
-Third-party providers that omit `Provider.effortResolution()` report nothing.
+- On a Claude or OpenAI model Axl doesn't recognize, `effort` isn't sent and the event says
+  `effective: 'unset'`.
+- An explicit `thinkingBudget` overrides `effort` by design, so it isn't reported.
+- OpenAI-compatible presets, and custom providers without `Provider.effortResolution()`, emit no
+  event.
 
 #### Provider-specific behavior
 
-- **OpenAI o-series** (o1/o3/o4-mini): Uses `developer` role instead of `system`, strips temperature, sends `reasoning_effort`. `effort: 'none'` sends `reasoning_effort: 'minimal'` (o-series doesn't support `'none'`). `effort: 'max'` sends `'high'` (o-series doesn't support `'xhigh'`).
-- **OpenAI GPT-5.x Chat Completions**: Uses `system`, strips the portable `temperature` when Axl sends a reasoning effort, and supports parallel tool calls. The compatibility baseline maps GPT-5.2+ `'max'` to `'xhigh'`, reported through a `provider_diagnostic` event. Earlier families retain their lower caps.
-- **OpenAI Responses API**: Uses `reasoning: { effort }`; exact GPT-5.6 IDs accept native `'max'` and omit `temperature` because that family rejects it even when reasoning uses the provider default. Older models keep their documented clamps. Exact GPT-6 IDs strip the portable `temperature` on both endpoints unless the effective effort is `none`, and reject raw sampling overrides while reasoning is active (see [GPT-6 endpoint and pricing rules](#gpt-6-endpoint-and-pricing-rules)). `includeThoughts: true` enables reasoning summaries (`reasoning: { summary: 'detailed' }`). Reasoning context is automatically round-tripped via `providerMetadata.openaiReasoningItems`.
-- **Anthropic Claude 5**: Fable, Mythos 5.2, Opus 5.5, Opus 5.6, and Sonnet 5.6 always reason; Opus 5, Sonnet 5, Sonnet 5.5, and Haiku 5.5 reason by default (see [Comparing the current Claude models](#comparing-the-current-claude-models) for their thinking-off shapes). All accept the full active effort vocabulary through adaptive thinking. Opaque thinking blocks are kept in `providerMetadata` for continuations. A summary or trim removes thinking signed to the old prefix and keeps text, tool calls, and other providers' metadata; the `maxContext` case is reported as `reasoning_context_reset` with reason `client_prefix_rewrite` (see [Thinking continuity](#thinking-continuity)). A model switch does not delete stored blocks, since a compatible model may read them later. Axl does not request beta fast-mode or model-fallback headers; if Anthropic reports that a fallback model served the call, Axl fails before persisting history or estimating cost.
-- **Anthropic Opus 4.8**: Supports adaptive thinking and native `'xhigh'`/`'max'`.
-- **Anthropic Opus 4.7**: Same adaptive-thinking behavior as 4.6. Additionally supports `effort: 'xhigh'` as a first-class tier between `'high'` and `'max'`, sent as `output_config.effort: 'xhigh'`. Same pricing as Opus 4.6 ($5/$25 per 1M tokens).
-- **Anthropic 4.6** (Opus 4.6, Sonnet 4.6): `effort` enables adaptive thinking (`thinking: { type: "adaptive" }` + `output_config: { effort }`). Temperature stripped when thinking active. `thinkingBudget: 0` + `effort` sends only `output_config.effort` (no thinking block, temperature allowed). `effort: 'xhigh'` clamps to `'high'` (4.6 doesn't expose a distinct xhigh tier).
-- **Anthropic 4.5** (Opus 4.5): Supports `output_config.effort` but not adaptive thinking. Temperature passes through. `effort: 'xhigh'` clamps to `'high'`.
-- **Anthropic older**: Falls back to manual thinking (`budget_tokens`). No `effort` support.
-- **Anthropic + maxTokens**: Auto-bumps `max_tokens` when thinking budget exceeds it (`budget + 1024`).
-- **Gemini 3.x, Gemini 4 and Helium**: Exact known IDs use `thinkingLevel` and cannot fully disable thinking; `effort: 'none'` maps to the model minimum. Axl drops the portable `temperature` on Gemini 4, Helium, 3.6 Flash and 3.5 Flash-Lite, which no longer use it. Tool-call signature metadata is preserved and validated across continuations.
-- **Gemini 2.x**: Uses integer `thinkingBudget`. Can be set to 0 to disable.
-- **`includeThoughts`**: Returns thought/reasoning summaries. Works on Gemini (`includeThoughts` in `thinkingConfig`) and OpenAI Responses API (`reasoning.summary: 'detailed'`). No-op on Anthropic (thoughts always returned when thinking active) and OpenAI Chat Completions.
+- **`includeThoughts`** returns reasoning summaries on OpenAI Responses and Gemini. It has no effect
+  on OpenAI Chat Completions or Claude.
+- **Current Claude models return empty thinking text by default.** To get summaries, set
+  `providerOptions: { thinking: { type: 'adaptive', display: 'summarized' } }`.
+- **`thinkingBudget` on older Claude models** raises `max_tokens` to the budget plus 1,024 when
+  your limit is lower.
+- **Claude 4.6 with `thinkingBudget: 0` and an `effort`** sends the effort without thinking, so
+  `temperature` still applies.
+- **`temperature`** is dropped where the model rejects or ignores it; see
+  [Model Parameters](#model-parameters).
+- **Reasoning is carried between turns for you**, as encrypted items on OpenAI Responses, signed
+  blocks on [Claude](#thinking-continuity) and signatures on Gemini.
 
 ### Provider Support Matrix
 
 | Parameter | OpenAI Chat | OpenAI Responses | Anthropic | Google Gemini |
 |-----------|:-----------:|:----------------:|:---------:|:-------------:|
-| `temperature` | ✅ (stripped for reasoning) | ✅ (stripped for reasoning) | ✅ (stripped when thinking active) | ✅ |
+| `temperature` | ✅ (stripped for reasoning) | ✅ (stripped for reasoning) | ✅ (stripped when thinking active) | ✅ (stripped on newer models) |
 | `maxTokens` | ✅ | ✅ | ✅ | ✅ |
-| `effort` | ✅ o-series + GPT-5.x | ✅ o-series + GPT-5.x | ✅ | ✅ |
+| `effort` | ✅ reasoning models | ✅ reasoning models | ✅ | ✅ |
 | `thinkingBudget` | ✅ (mapped to effort) | ✅ (mapped to effort) | ✅ (exact budget) | ✅ |
 | `includeThoughts` | ❌ | ✅ | ❌ (no-op) | ✅ |
 | `toolChoice` | ✅ | ✅ | ✅ | ✅ |
@@ -1618,12 +1569,9 @@ and effective returned model IDs. If a model or required billing dimension is un
 treat a paid model as free. OpenRouter and xAI prefer provider-reported totals; local runtimes
 are the only built-ins that deliberately return zero.
 
-Rate tables hold the **currently published** price, not a scheduled future one, except for the two
-Gemini changes Google has confirmed for January 2027 (above). Announced
-transitions get cancelled — Claude Sonnet 5's introductory $2/$10 was set to rise to $3/$15 on
-September 1, 2026, then became the standard price instead — and a forward-dated gate in the SDK
-silently overcharges from the moment its predicted date arrives. Promotional rates are recorded
-at their current value with a dated review note, not as an expiry the code enforces.
+Built-in rates are the prices published when your version of Axl was released, so upgrade to pick
+up later changes. Two confirmed Gemini changes in January 2027 are already built in:
+[Flash prices](#google-gemini) and [cache writes](#gemini-4-cache-writes).
 
 ### Prompt caching rates
 
@@ -1654,7 +1602,7 @@ for cache writes: see [OpenAI](#openai--cache-multipliers-vary-by-model-era) and
 **Anthropic caches only when asked**, so Axl exposes an opt-in:
 
 ```typescript
-const a = agent({ model: 'anthropic:claude-sonnet-5', system: BIG_PROMPT, tools, promptCache: true });
+const a = agent({ model: 'anthropic:claude-sonnet-5-6', system: BIG_PROMPT, tools, promptCache: true });
 await ctx.ask(a, input, { promptCache: false }); // per-call override
 ```
 
@@ -1817,6 +1765,10 @@ class MyProvider implements Provider {
 }
 ```
 
+Optional methods let Axl use what your provider knows: for example, `defaultMaxTokens(model)` sets
+the output limit when the caller doesn't, and `effortResolution()` reports clamped effort. See the
+[`Provider` interface](../packages/axl/src/providers/types.ts).
+
 Register in config:
 
 ```typescript
@@ -1862,23 +1814,3 @@ Profile fields cover auth header shape (`authHeader`), per-model quirks (`PerMod
 servers), `maxTokensField`, `parallelToolCalls`, and `requestDefaults`. See the built-in
 presets in `packages/axl/src/providers/profiles/` for worked examples, and the
 [API reference](./api-reference.md#provider-profiles) for the full type.
-
-## Catalog maintenance
-
-Review catalogs after provider announcements, before release, and at least monthly while a
-frontier family is current:
-
-- Use first-party model, API, pricing, lifecycle, and usage documentation. Record the review
-  date and source beside each adapter table or profile.
-- Add only documented IDs and snapshot formats. Keep unknown IDs pass-through but unpriced.
-- Recheck every billed category, modifier, and effective-dated rate; missing billing data must
-  remain unknown rather than becoming an inferred zero. Encode a published successor rate
-  when its effective date is confirmed, as for Gemini Flash and Gemini 4 cache writes above.
-- Add unit fixtures, run both live integration gates, and save a dated result under
-  `docs/verification/`, including any credential-gated gaps.
-
-Promotional rates currently in effect, to re-verify against the first-party pages:
-
-| Model | Promotional rate | Announced through |
-|-------|------------------|-------------------|
-| `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-3.8-flash` | $0.75 / $3.75; dated successor encoded above | December 31, 2026 |

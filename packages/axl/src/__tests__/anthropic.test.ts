@@ -3032,7 +3032,7 @@ describe('AnthropicProvider.effortResolution', () => {
         effective: 'unset',
         clamped: true,
       });
-      expect(resolution!.cause).toContain('no capability entry');
+      expect(resolution!.cause).toContain('was not sent and had no effect');
     }
 
     const fetchMock = mockFetch({ json: () => Promise.resolve(response) });

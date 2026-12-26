@@ -1079,8 +1079,8 @@ export function resolveOpenAIEffortResolution(
       effective: 'unset',
       clamped: true,
       cause:
-        `Axl does not recognize the OpenAI model ${model}, so no reasoning control was ` +
-        `sent and effort '${resolved.effort}' had no effect`,
+        `Axl does not recognize the OpenAI model ${model}, so effort ` +
+        `'${resolved.effort}' was not sent and had no effect`,
     };
   }
   const effective = resolveWireEffort(model, resolved);

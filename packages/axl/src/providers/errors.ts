@@ -183,7 +183,7 @@ export function parseRetryAfter(headers: Headers): number | undefined {
  */
 const REQUEST_ID_HEADERS = ['x-request-id', 'request-id'] as const;
 
-function extractRequestId(headers: Headers): string | undefined {
+export function extractRequestId(headers: Headers): string | undefined {
   for (const name of REQUEST_ID_HEADERS) {
     const value = headers.get(name);
     if (value) return value;

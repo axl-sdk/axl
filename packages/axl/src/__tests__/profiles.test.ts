@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OpenAICompatibleProvider, type ProviderProfile } from '../providers/openai-compatible.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import {
@@ -331,6 +331,54 @@ describe('DeepSeek preset', () => {
     expect(req(fetchMock).body.temperature).toBe(0.7);
   });
 
+  describe('time-of-day prices', () => {
+    // 1M cached, 1M uncached and 1M output tokens, so the off-peak sum reads
+    // straight off the price page.
+    const usage = {
+      prompt_tokens: 2_000_000,
+      completion_tokens: 1_000_000,
+      total_tokens: 3_000_000,
+      prompt_cache_hit_tokens: 1_000_000,
+      prompt_cache_miss_tokens: 1_000_000,
+    };
+    const costAt = async (model: string, now: string, created = now) => {
+      vi.setSystemTime(new Date(now));
+      mockFetch(ok({ model, created: Date.parse(created) / 1000, usage }));
+      return (await provider(DEEPSEEK_PROFILE).chat(user, { model })).cost;
+    };
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it.each([
+      ['deepseek-flash', 0.003 + 0.15 + 0.6],
+      ['deepseek-v4-pro', 0.022 + 0.66 + 1.98],
+    ])('%s doubles on weekday peak hours', async (model, offPeak) => {
+      // 2026-12-28 is a Monday and 2026-12-26 a Saturday.
+      expect(await costAt(model, '2026-12-28T00:59:59Z')).toBeCloseTo(offPeak, 9);
+      expect(await costAt(model, '2026-12-28T01:00:00Z')).toBeCloseTo(offPeak * 2, 9);
+      expect(await costAt(model, '2026-12-28T04:00:00Z')).toBeCloseTo(offPeak, 9);
+      expect(await costAt(model, '2026-12-28T09:59:59Z')).toBeCloseTo(offPeak * 2, 9);
+      expect(await costAt(model, '2026-12-28T10:00:00Z')).toBeCloseTo(offPeak, 9);
+      expect(await costAt(model, '2026-12-26T02:00:00Z')).toBeCloseTo(offPeak, 9);
+    });
+
+    it('uses the higher price when a call spans a change', async () => {
+      const cost = await costAt('deepseek-flash', '2026-12-28T04:03:00Z', '2026-12-28T03:58:00Z');
+      expect(cost).toBeCloseTo((0.003 + 0.15 + 0.6) * 2, 9);
+    });
+
+    it('applies to streamed calls too', async () => {
+      vi.setSystemTime(new Date('2026-12-28T04:03:00Z'));
+      const created = Date.parse('2026-12-28T03:58:00Z') / 1000;
+      const chunk = { model: 'deepseek-flash', created, choices: [], usage };
+      mockFetch({ body: sseStream([`data: ${JSON.stringify(chunk)}`, 'data: [DONE]']) });
+      const chunks = [];
+      for await (const c of provider(DEEPSEEK_PROFILE).stream(user, { model: 'deepseek-v4-flash' }))
+        chunks.push(c);
+      expect(chunks.find((c) => c.type === 'done')?.cost).toBeCloseTo((0.003 + 0.15 + 0.6) * 2, 9);
+    });
+  });
+
   it('prices exact V4 ids from normalized cache hit/miss usage only', async () => {
     mockFetch(
       ok({
@@ -343,9 +391,11 @@ describe('DeepSeek preset', () => {
         },
       }),
     );
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T12:00:00Z') });
     const priced = await provider(DEEPSEEK_PROFILE).chat(user, { model: 'deepseek-v4-flash' });
+    vi.useRealTimers();
     expect(priced.usage?.cached_tokens).toBe(80);
-    expect(priced.cost).toBeCloseTo(80 * 0.0028e-6 + 20 * 0.14e-6 + 10 * 0.28e-6, 12);
+    expect(priced.cost).toBeCloseTo(80 * 0.003e-6 + 20 * 0.15e-6 + 10 * 0.6e-6, 12);
 
     mockFetch(
       ok({
@@ -439,7 +489,7 @@ describe('Mistral preset', () => {
     expect(req(fetchMock).body).not.toHaveProperty('reasoning_effort');
   });
 
-  it('prices only exact source-dated direct Chat rows with a 90% cache discount', async () => {
+  it('prices only exact source-dated direct Chat rows', async () => {
     mockFetch(
       ok({
         usage: {
@@ -451,7 +501,7 @@ describe('Mistral preset', () => {
       }),
     );
     const priced = await provider(MISTRAL_PROFILE).chat(user, { model: 'mistral-small-latest' });
-    expect(priced.cost).toBeCloseTo(20 * 0.15e-6 + 80 * 0.15e-6 * 0.1 + 10 * 0.6e-6, 12);
+    expect(priced.cost).toBeCloseTo(100 * 0.15e-6 + 10 * 0.6e-6, 12);
 
     mockFetch(ok());
     const sibling = await provider(MISTRAL_PROFILE).chat(user, {
@@ -552,7 +602,7 @@ describe('Groq preset', () => {
     expect(sibling.cost).toBeUndefined();
   });
 
-  it('prices cached GPT-OSS input but leaves server-side tools and modifiers unpriced', async () => {
+  it('prices cached GPT-OSS input as ordinary input but leaves server-side tools and modifiers unpriced', async () => {
     mockFetch(
       ok({
         usage: {
@@ -564,7 +614,7 @@ describe('Groq preset', () => {
       }),
     );
     const cached = await provider(GROQ_PROFILE).chat(user, { model: 'openai/gpt-oss-20b' });
-    expect(cached.cost).toBeCloseTo(20 * 0.075e-6 + 80 * 0.075e-6 * 0.5 + 10 * 0.3e-6, 12);
+    expect(cached.cost).toBeCloseTo(100 * 0.17e-6 + 10 * 0.36e-6, 12);
 
     for (const providerOptions of [
       { tools: [{ type: 'browser_search' }] },

@@ -6,17 +6,15 @@ import {
 import { attachBuiltinTablePricingPolicy } from '../builtin-table-pricing.js';
 
 /**
- * Direct production text prices, sourced 2026-08-03 from
- * https://console.groq.com/docs/models. GPT-OSS prompt-cache reads are 50% of
- * input; the other rows have no documented cache discount. On-demand and Flex
- * share these rates; Performance, Compound, preview, and contact-sales
- * offerings are unpriced.
+ * Text prices, read 2026-12-26 from https://console.groq.com/docs/models. Groq
+ * publishes no cached-input price, so cached tokens are priced as ordinary
+ * input. On-demand and Flex share these rates; Performance, Compound, and
+ * contact-sales offerings are unpriced.
  */
 const GROQ_PRICING: PricingTable = {
-  'llama-3.1-8b-instant': [0.05e-6, 0.08e-6, 1],
-  'llama-3.3-70b-versatile': [0.59e-6, 0.79e-6, 1],
-  'openai/gpt-oss-120b': [0.15e-6, 0.6e-6, 0.5],
-  'openai/gpt-oss-20b': [0.075e-6, 0.3e-6, 0.5],
+  'openai/gpt-oss-120b': [0.33e-6, 0.71e-6, 1],
+  'openai/gpt-oss-20b': [0.17e-6, 0.36e-6, 1],
+  'qwen/qwen3.8-27b': [0.8e-6, 4e-6, 1],
 };
 
 // `reasoning_effort` is per-FAMILY on Groq, not just per-reasoning-model:

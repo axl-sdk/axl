@@ -39,18 +39,13 @@ const TINY = { maxTokens: 16, temperature: 0 } as const;
 
 /**
  * Cheapest configured model per pricing kind — the two `costProvenance`
- * branches. Groq leads the table-priced list because DeepSeek does not
- * currently reach a price at all: a request for `deepseek-v4-flash` comes back
- * echoing `deepseek-flash`, which its exact-match table has no row for, so the
- * call settles `unpriced_model`. That is a pre-existing catalog gap (the table
- * predates this branch, which touches neither it nor the matcher) and it is
- * recorded as such rather than papered over here — but it cannot carry a row
- * that needs a real charge to exist.
+ * branches. DeepSeek leads the table-priced list because it answers with a
+ * different model name than the one requested, so it also proves that name is priced.
  */
-const TABLE_PRICED = process.env.GROQ_API_KEY
-  ? { uri: 'groq:openai/gpt-oss-20b', label: 'groq' }
-  : process.env.MISTRAL_API_KEY
-    ? { uri: 'mistral:mistral-small-latest', label: 'mistral' }
+const TABLE_PRICED = process.env.DEEPSEEK_API_KEY
+  ? { uri: 'deepseek:deepseek-v4-flash', label: 'deepseek' }
+  : process.env.GROQ_API_KEY
+    ? { uri: 'groq:openai/gpt-oss-20b', label: 'groq' }
     : undefined;
 
 const RESPONSE_PRICED = process.env.OPENROUTER_API_KEY

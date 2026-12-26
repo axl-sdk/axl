@@ -15,6 +15,7 @@ import {
   SGLANG_PROFILE,
 } from '../providers/profiles/index.js';
 import type { ChatMessage, ChatOptions } from '../providers/types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // OpenAI-compatible PRESETS — live API integration smoke tests.
@@ -49,7 +50,7 @@ async function smoke(
 
 describe.skipIf(!process.env.OPENROUTER_API_KEY)('preset: OpenRouter', () => {
   const provider = () => new OpenAICompatibleProvider({ profile: OPENROUTER_PROFILE });
-  const model = 'openai/gpt-4o-mini'; // cheap, broadly available slug
+  const model = LIVE_MODELS.openrouter;
 
   it('accepts a chat call and reports provider cost (from-response pricing)', async () => {
     const res = await smoke(provider(), model);

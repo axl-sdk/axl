@@ -32,6 +32,7 @@ import { AdmissionDeniedError } from '../errors.js';
 import type { CapturedRequestRecord } from '../diagnostics/capture.js';
 import type { ChatMessage } from '../providers/types.js';
 import { CollectingSink, channelWith, phase } from './request-capture-helpers.js';
+import { LIVE_MODELS } from './live-models.js';
 
 const PROMPT: ChatMessage[] = [{ role: 'user', content: 'Reply with the single word: ok' }];
 const TINY = { maxTokens: 16, temperature: 0 } as const;
@@ -53,7 +54,7 @@ const TABLE_PRICED = process.env.GROQ_API_KEY
     : undefined;
 
 const RESPONSE_PRICED = process.env.OPENROUTER_API_KEY
-  ? { uri: 'openrouter:openai/gpt-4o-mini', label: 'openrouter' }
+  ? { uri: `openrouter:${LIVE_MODELS.openrouter}`, label: 'openrouter' }
   : process.env.XAI_API_KEY
     ? { uri: 'xai:grok-4.20', label: 'xai' }
     : undefined;
@@ -351,9 +352,13 @@ describe.skipIf(!process.env.OPENROUTER_API_KEY)(
  * adapters that actually mutate.
  */
 const NATIVE = [
-  { env: 'OPENAI_API_KEY', label: 'openai-responses', uri: 'openai-responses:gpt-4o-mini' },
-  { env: 'ANTHROPIC_API_KEY', label: 'anthropic', uri: 'anthropic:claude-haiku-4-5' },
-  { env: 'GOOGLE_API_KEY', label: 'gemini', uri: 'google:gemini-3.5-flash-lite' },
+  {
+    env: 'OPENAI_API_KEY',
+    label: 'openai-responses',
+    uri: `openai-responses:${LIVE_MODELS.openai}`,
+  },
+  { env: 'ANTHROPIC_API_KEY', label: 'anthropic', uri: `anthropic:${LIVE_MODELS.anthropic}` },
+  { env: 'GOOGLE_API_KEY', label: 'gemini', uri: `google:${LIVE_MODELS.gemini}` },
 ] as const;
 
 const Answer = z.object({ answer: z.number() });
@@ -372,7 +377,8 @@ for (const native of NATIVE) {
         workflow({
           name: 'ask',
           input: z.any(),
-          handler: (ctx) => ctx.ask(asker, QUESTION, { schema: Answer, maxTokens: 64 }),
+          handler: (ctx) =>
+            ctx.ask(asker, QUESTION, { schema: Answer, maxTokens: 64, effort: 'none' }),
         }),
       );
       return runtime;

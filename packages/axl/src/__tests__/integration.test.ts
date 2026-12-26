@@ -5,6 +5,7 @@ import { agent } from '../agent.js';
 import { workflow } from '../workflow.js';
 import { AxlRuntime } from '../runtime.js';
 import type { AxlEvent } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Shared test helpers
@@ -73,7 +74,7 @@ async function assertPersistedProjectionProbe(
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!process.env.OPENAI_API_KEY)('OpenAI Integration', () => {
-  const cheapModel = 'openai:gpt-4.1-nano';
+  const cheapModel = `openai:${LIVE_MODELS.openaiChatTools}`;
 
   it('basic text response', async () => {
     const assistant = agent({
@@ -95,6 +96,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('OpenAI Integration', () => {
       system:
         'Always call projection_probe. Then return exactly the wireAnswer string from its result.',
       tools: [projectionProbeTool],
+      effort: 'none',
     });
 
     const runtime = new AxlRuntime();
@@ -207,7 +209,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('OpenAI Integration', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!process.env.OPENAI_API_KEY)('OpenAI Responses API Integration', () => {
-  const cheapModel = 'openai-responses:gpt-4.1-nano';
+  const cheapModel = `openai-responses:${LIVE_MODELS.openai}`;
 
   it('basic text response', async () => {
     const assistant = agent({
@@ -344,7 +346,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('OpenAI Responses API Integration',
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!process.env.ANTHROPIC_API_KEY)('Anthropic Integration', () => {
-  const cheapModel = 'anthropic:claude-haiku-4-5';
+  const cheapModel = `anthropic:${LIVE_MODELS.anthropic}`;
 
   it('basic text response', async () => {
     const assistant = agent({
@@ -434,9 +436,8 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('Anthropic Integration', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!process.env.GOOGLE_API_KEY)('Google Gemini Integration', () => {
-  // Gemini 3.5 Flash-Lite is the current low-cost Gemini 3 descriptor. This
-  // suite intentionally exercises native signed tool continuations on it.
-  const cheapModel = 'google:gemini-3.5-flash-lite';
+  // This suite intentionally exercises native signed tool continuations on it.
+  const cheapModel = `google:${LIVE_MODELS.gemini}`;
 
   it('basic text response', async () => {
     const assistant = agent({
@@ -490,8 +491,8 @@ describe.skipIf(!process.env.GOOGLE_API_KEY)('Google Gemini Integration', () => 
     // aren't retries) — until the model stops requesting tools.
     //
     // We assert directly on the trace shape rather than the model's
-    // final verbalization, because gemini-2.5-flash-lite occasionally
-    // returns an empty final message after a successful tool loop.
+    // final verbalization, because small Gemini models occasionally
+    // return an empty final message after a successful tool loop.
     // That's a model quirk; the SDK is correct. The semantic correctness
     // of the model's math is not what this test verifies (the
     // single-turn `tool calling` test above already does that).
@@ -546,7 +547,7 @@ describe.skipIf(!process.env.GOOGLE_API_KEY)('Google Gemini Integration', () => 
     expect(turns.size).toBeGreaterThanOrEqual(2);
 
     // 60s ceiling — sequential calculator calls + final synthesis on
-    // gemini-2.5-flash-lite occasionally hits ~30s wall-clock on slow
+    // a small Gemini model occasionally hits ~30s wall-clock on slow
     // network. Other multi-step pricing tests use 60s for the same reason.
   }, 60_000);
 
@@ -647,7 +648,8 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('End-to-end workflow', () => {
     });
 
     const mathAgent = agent({
-      model: 'openai:gpt-4.1-nano',
+      model: `openai:${LIVE_MODELS.openaiChatTools}`,
+      effort: 'none',
       system:
         'You are a math assistant. Use the calculator tool to compute results. Then return a JSON object with "answer" (number) and "explanation" (string).',
       tools: [calculatorTool],

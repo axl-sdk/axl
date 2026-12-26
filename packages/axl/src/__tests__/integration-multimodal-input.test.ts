@@ -11,6 +11,7 @@ import { ProviderRegistry } from '../providers/registry.js';
 import { TranscriptionProviderRegistry } from '../providers/transcription-registry.js';
 import type { AxlEvent } from '../types.js';
 import { tool } from '../tool.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Multimodal live lighthouse. This file is intentionally double-gated: a key
@@ -39,9 +40,9 @@ function openRouterCatalogTranscriptionLiveEnabled(
 }
 
 const RUN = liveEnabled(process.env);
-const OPENAI_IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL ?? 'gpt-4o-mini';
-const ANTHROPIC_IMAGE_MODEL = process.env.ANTHROPIC_IMAGE_MODEL ?? 'claude-sonnet-4-5';
-const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL ?? 'gemini-3.7-flash';
+const OPENAI_IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL ?? LIVE_MODELS.openai;
+const ANTHROPIC_IMAGE_MODEL = process.env.ANTHROPIC_IMAGE_MODEL ?? LIVE_MODELS.anthropic;
+const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL ?? LIVE_MODELS.gemini;
 const OPENROUTER_CATALOG_IMAGE_RUN = openRouterCatalogImageLiveEnabled(process.env);
 const OPENROUTER_CATALOG_IMAGE_MODEL =
   process.env.OPENROUTER_CATALOG_IMAGE_MODEL ?? 'mistralai/mistral-medium-3-5';
@@ -485,7 +486,7 @@ describe.skipIf(!RUN || !process.env.OPENAI_API_KEY)(
       const result = await context.ask(
         a,
         input({ type: 'bytes', data: PNG_BYTES, mediaType: 'image/png' }),
-        { maxTokens: 256, temperature: 0 },
+        { maxTokens: 256, effort: 'none' },
       );
       expect(result.length).toBeGreaterThan(0);
       assertHonestTerminal(events);
@@ -504,13 +505,13 @@ describe.skipIf(!RUN || !process.env.OPENAI_API_KEY)(
           const { context, events } = liveContext();
           const beforeAsk = requests.length;
           const a = agent({
-            model: 'openai-responses:gpt-4o-mini',
+            model: `openai-responses:${LIVE_MODELS.openai}`,
             system: 'Reply with one word.',
           });
           const result = await context.ask(
             a,
             input({ type: 'provider-file', provider: 'openai-responses', reference: fileId }),
-            { maxTokens: 32, temperature: 0 },
+            { maxTokens: 32, effort: 'none' },
           );
           expect(result.length).toBeGreaterThan(0);
           expect(requests.slice(beforeAsk)).toEqual([{ method: 'POST', path: '/v1/responses' }]);
@@ -530,15 +531,18 @@ describe.skipIf(!RUN || !process.env.OPENAI_API_KEY)(
 );
 
 describe.skipIf(!RUN || !process.env.OPENAI_API_KEY)(
-  'multimodal live [L2]: OpenAI Responses gpt-4o-mini',
+  `multimodal live [L2]: OpenAI Responses ${LIVE_MODELS.openai}`,
   () => {
     it('[L2] HTTPS image + schema streams normal observable events', async () => {
       const { context, events } = liveContext();
       void context.events; // opt into the provider streaming path before ask
-      const a = agent({ model: 'openai-responses:gpt-4o-mini', system: 'Return only JSON.' });
+      const a = agent({
+        model: `openai-responses:${LIVE_MODELS.openai}`,
+        system: 'Return only JSON.',
+      });
       const result = await context.ask(a, input({ type: 'url', url: HTTPS_IMAGE }), {
         maxTokens: 64,
-        temperature: 0,
+        effort: 'none',
         schema: z.object({ visible: z.boolean() }),
       });
       context.disposeEvents();
@@ -562,6 +566,7 @@ describe.skipIf(!RUN || !process.env.ANTHROPIC_API_KEY)(
       });
       const result = await context.ask(a, input({ type: 'url', url: HTTPS_IMAGE }), {
         maxTokens: 256,
+        effort: 'none',
       });
       expect(result.length).toBeGreaterThan(0);
       assertHonestTerminal(events);
@@ -606,7 +611,10 @@ describe.skipIf(!RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_
           expect(temporary.mimeType).toBe('image/png');
           const { context, events } = liveContext();
           const beforeAsk = requests.length;
-          const a = agent({ model: 'google:gemini-3.7-flash', system: 'Reply with one word.' });
+          const a = agent({
+            model: `google:${LIVE_MODELS.gemini}`,
+            system: 'Reply with one word.',
+          });
           const result = await context.ask(
             a,
             input({
@@ -615,7 +623,7 @@ describe.skipIf(!RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_
               reference: temporary.uri,
               mediaType: 'image/png',
             }),
-            { maxTokens: 128, temperature: 0, effort: 'none' },
+            { maxTokens: 128, effort: 'none' },
           );
           expect(result.length).toBeGreaterThan(0);
           expect(requests.slice(beforeAsk)).toHaveLength(1);
@@ -638,15 +646,18 @@ describe.skipIf(!RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_
 );
 
 describe.skipIf(!RUN || !process.env.OPENROUTER_API_KEY)(
-  'multimodal live [L5] (non-blocking): OpenRouter openai/gpt-4o-mini',
+  `multimodal live [L5] (non-blocking): OpenRouter ${LIVE_MODELS.openrouter}`,
   () => {
     it('[L5] maps a base64 image to image_url and preserves provider-reported cost honesty', async () => {
       const { context, events } = liveContext();
-      const a = agent({ model: 'openrouter:openai/gpt-4o-mini', system: 'Reply with one word.' });
+      const a = agent({
+        model: `openrouter:${LIVE_MODELS.openrouter}`,
+        system: 'Reply with one word.',
+      });
       const result = await context.ask(
         a,
         input({ type: 'base64', data: PNG_BASE64, mediaType: 'image/png' }),
-        { maxTokens: 32, temperature: 0 },
+        { maxTokens: 32, effort: 'none' },
       );
       expect(result.length).toBeGreaterThan(0);
       assertHonestTerminal(events);
@@ -732,7 +743,7 @@ describe.skipIf(
         handler: () => ({ confirmed: true }),
       });
       const a = agent({
-        model: 'anthropic:claude-sonnet-4-5',
+        model: `anthropic:${LIVE_MODELS.anthropic}`,
         system: 'Call confirm_image, then reply with one word.',
         tools: [confirm],
         // One model turn must call the tool; the second must produce the final
@@ -742,7 +753,7 @@ describe.skipIf(
       const result = await context.ask(
         a,
         input({ type: 'provider-file', provider: 'anthropic', reference: fileId }),
-        { maxTokens: 64, temperature: 0 },
+        { maxTokens: 64, effort: 'none' },
       );
       expect(result.length).toBeGreaterThan(0);
       expect(events.filter((event) => event.type === 'agent_call_start')).toHaveLength(2);
@@ -956,7 +967,7 @@ describe('transcription local [L10]: Anthropic unsupported preflight', () => {
       const { context } = liveContext();
       await expect(
         context.transcribe({
-          model: 'anthropic-transcription:claude-sonnet-4-5',
+          model: `anthropic-transcription:${LIVE_MODELS.anthropic}`,
           audio: { type: 'bytes', data: RECORDED_CALL_BYTES, mediaType: 'audio/mpeg' },
         }),
       ).rejects.toMatchObject({
@@ -1049,8 +1060,7 @@ function recordedCallRecipe(model: string, analystModel: string) {
         : analysisPrompt,
       {
         maxTokens: analystModel.startsWith('google:') ? 256 : 160,
-        temperature: 0,
-        ...(analystModel.startsWith('google:') ? { effort: 'none' as const } : {}),
+        effort: 'none',
         schema: z.object({
           summary: z.string().trim().min(1),
           actionItems: z.array(z.string().trim().min(1)).min(1),
@@ -1074,7 +1084,10 @@ describe.skipIf(!RECIPE_RUN || !process.env.OPENAI_API_KEY)(
   () =>
     it(
       '[R7] explicitly passes the transcript to a normal low-cost agent',
-      recordedCallRecipe('openai-transcription:gpt-transcribe', 'openai-responses:gpt-4o-mini'),
+      recordedCallRecipe(
+        'openai-transcription:gpt-transcribe',
+        `openai-responses:${LIVE_MODELS.openai}`,
+      ),
     ),
 );
 
@@ -1083,7 +1096,10 @@ describe.skipIf(!RECIPE_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMI
   () =>
     it(
       '[R8] explicitly passes the transcript to a normal low-cost agent',
-      recordedCallRecipe('gemini-transcription:gemini-3.5-transcribe', 'google:gemini-3.7-flash'),
+      recordedCallRecipe(
+        'gemini-transcription:gemini-3.5-transcribe',
+        `google:${LIVE_MODELS.gemini}`,
+      ),
     ),
 );
 
@@ -1094,7 +1110,7 @@ describe.skipIf(!RECIPE_RUN || !process.env.OPENROUTER_API_KEY)(
       '[R17] explicitly passes the transcript to a normal low-cost agent',
       recordedCallRecipe(
         'openrouter-transcription:openai/whisper-1',
-        'openrouter:openai/gpt-4o-mini',
+        `openrouter:${LIVE_MODELS.openrouter}`,
       ),
     ),
 );
@@ -1115,10 +1131,10 @@ describe('multimodal local L6: preflight', () => {
   });
 
   it('[L12] rejects a direct Gemini image URL before dispatch', () => {
-    const { provider } = new ProviderRegistry().resolve('google:gemini-3.7-flash');
+    const { provider } = new ProviderRegistry().resolve(`google:${LIVE_MODELS.gemini}`);
     expect(() =>
       provider.validateInput?.({
-        model: 'gemini-3.7-flash',
+        model: LIVE_MODELS.gemini,
         input: input({ type: 'url', url: HTTPS_IMAGE, mediaType: 'image/png' }),
         history: [],
         stream: false,

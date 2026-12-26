@@ -6,6 +6,7 @@ import { workflow } from '../workflow.js';
 import { AxlRuntime } from '../runtime.js';
 import type { AxlEvent } from '../types.js';
 import { TimeoutError, MaxTurnsError, QuorumNotMet, VerifyError, ToolFailure } from '../errors.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -15,8 +16,8 @@ const hasOpenAI = !!process.env.OPENAI_API_KEY;
 const hasAnthropic = !!process.env.ANTHROPIC_API_KEY;
 
 const providers = [
-  ...(hasOpenAI ? [{ name: 'OpenAI', model: 'openai:gpt-4.1-nano' }] : []),
-  ...(hasAnthropic ? [{ name: 'Anthropic', model: 'anthropic:claude-haiku-4-5' }] : []),
+  ...(hasOpenAI ? [{ name: 'OpenAI', model: `openai:${LIVE_MODELS.openaiChatTools}` }] : []),
+  ...(hasAnthropic ? [{ name: 'Anthropic', model: `anthropic:${LIVE_MODELS.anthropic}` }] : []),
 ];
 
 /** Generate one `it()` per available provider. */
@@ -90,6 +91,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const researchAgent = agent({
         model,
+        effort: 'none',
         system:
           'You are a math research assistant. Use the calculator tool for EVERY arithmetic operation — never compute in your head. First calculate 15 + 27, then calculate 6 * 7, then sum both results using the calculator. Finally, respond with ONLY a JSON object (no other text) with keys step1_result, step2_result, and final_answer.',
         tools: [calculatorTool],
@@ -143,6 +145,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
     const colorAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a color data assistant. Always respond with valid JSON. The color MUST be exactly one of: "red", "green", "blue". The hex must be a 6-digit hex code starting with #. RGB values must be 0-255.',
     });
@@ -173,6 +176,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
     const extractAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a book data extractor. Extract structured information about books. Always respond with valid JSON matching the requested schema.',
     });
@@ -205,6 +209,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const scienceAgent = agent({
         model,
+        effort: 'none',
         system:
           'You are a chemistry expert. Always respond with valid JSON matching the requested schema.',
       });
@@ -245,6 +250,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
     const geoAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a geography assistant. Respond with valid JSON matching the requested schema.',
     });
@@ -290,6 +296,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const classifier = agent({
         model,
+        effort: 'none',
         system:
           'You are a food classifier. Classify the given food item into exactly one category: "fruit", "vegetable", "grain", or "protein". Respond with valid JSON matching the requested schema.',
       });
@@ -334,6 +341,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('parallel asks two different questions simultaneously', async (model) => {
     const factAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a factual assistant. Keep answers to one short sentence.',
     });
 
@@ -371,6 +379,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     const mathExpert = agent({
       name: 'math_expert',
       model,
+      effort: 'none',
       system:
         'You are a math expert. Use the calculator tool for all arithmetic. Return only the final numeric answer.',
       tools: [calculatorTool],
@@ -379,6 +388,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     const triageAgent = agent({
       name: 'triage',
       model,
+      effort: 'none',
       system:
         'You are a triage agent. For ANY math question, immediately hand off to the math_expert agent. Do not attempt to answer math questions yourself.',
       handoffs: [{ agent: mathExpert }],
@@ -428,6 +438,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
         if (domain === 'science') return model;
         return model;
       },
+      effort: 'none',
       system: (ctx) => {
         const domain = ctx.metadata?.domain;
         if (domain === 'science') return 'You are a science expert. Keep answers to one sentence.';
@@ -471,6 +482,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('session retains context and recalls facts across turns', async (model) => {
     const chatAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a helpful assistant with perfect memory. Keep answers very short (one sentence max).',
     });
@@ -506,6 +518,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     async (model) => {
       const chatAgent = agent({
         model,
+        effort: 'none',
         system: 'You are a helpful assistant. Keep answers very short.',
       });
 
@@ -560,6 +573,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('budget tracks cumulative cost across multiple calls', async (model) => {
     const cheapAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a helpful assistant. Keep answers to one word.',
     });
 
@@ -597,6 +611,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     async (model) => {
       const mathAgent = agent({
         model,
+        effort: 'none',
         system:
           'Use the calculator tool whenever requested. After it returns, copy its result exactly; do not interpret, summarize, or calculate anything yourself.',
         tools: [streamingProjectionProbe],
@@ -671,6 +686,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const animalClassifier = agent({
         model,
+        effort: 'none',
         system:
           'You are an animal classifier. Classify the given animal into exactly one type: "mammal", "reptile", "bird", or "fish". Respond with valid JSON matching the requested schema.',
       });
@@ -719,6 +735,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const calcAgent = agent({
         model,
+        effort: 'none',
         system:
           'You are a math assistant. Use the calculator tool to evaluate the given expression. Then return JSON with "expression" (the original expression) and "result" (the numeric answer).',
         tools: [calculatorTool],
@@ -770,6 +787,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('budget hard_stop cancels subsequent operations', async (model) => {
     const cheapAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a helpful assistant. Keep answers to one word.',
     });
 
@@ -782,7 +800,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
       input: z.object({}),
       handler: async (ctx) => {
         let completedCalls = 0;
-        return ctx.budget({ cost: '$0.0001', onExceed: 'hard_stop' }, async () => {
+        return ctx.budget({ cost: '$0.000001', onExceed: 'hard_stop' }, async () => {
           // 10 sequential calls — budget will trip mid-sequence if provider reports cost
           for (let i = 0; i < 10; i++) {
             await ctx.ask(cheapAgent, `Say word number ${i + 1}.`);
@@ -820,6 +838,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('agent timeout on multi-turn tool loop', async (model) => {
     const slowAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a math assistant. ALWAYS use the calculator tool for every question. Never answer without using the tool first.',
       tools: [calculatorTool],
@@ -844,6 +863,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('maxTurns exceeded when agent needs more turns', async (model) => {
     const limitedAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a math assistant. You MUST use the calculator tool to compute the answer. Never answer without using the calculator first.',
       tools: [calculatorTool],
@@ -893,6 +913,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     async (model) => {
       const extractAgent = agent({
         model,
+        effort: 'none',
         system: 'You are a data extraction assistant. Respond with ONLY valid JSON, no other text.',
       });
 
@@ -939,6 +960,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('session.stream() emits tokens and updates history', async (model) => {
     const chatAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a helpful assistant. Keep answers to one sentence.',
     });
 
@@ -980,6 +1002,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     async (model) => {
       const chatAgent = agent({
         model,
+        effort: 'none',
         system: 'You are a helpful assistant with perfect memory. Keep answers short.',
         maxContext: 500,
       });
@@ -1027,6 +1050,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('explicit ToolFailure lets the agent recover safely', async (model) => {
     const recoveryAgent = agent({
       model,
+      effort: 'none',
       system:
         'You are a math assistant. You have two tools: failing_tool and calculator. If a tool fails, try a different tool. Use the calculator to compute 7+8.',
       tools: [failingTool, calculatorTool],
@@ -1070,6 +1094,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
       const calculatorAgent = agent({
         name: 'calculator_agent',
         model,
+        effort: 'none',
         system:
           'You are a calculator agent. Use the calculator tool to compute the answer. Return only the numeric result.',
         tools: [calculatorTool],
@@ -1078,6 +1103,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
       const specialist = agent({
         name: 'specialist',
         model,
+        effort: 'none',
         system:
           'You are a specialist. For any math computation, immediately hand off to calculator_agent. Do not try to compute yourself.',
         handoffs: [{ agent: calculatorAgent }],
@@ -1087,6 +1113,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
       const router = agent({
         name: 'router',
         model,
+        effort: 'none',
         system:
           'You are a router. For any question, immediately hand off to the specialist. Do not answer yourself.',
         handoffs: [{ agent: specialist }],
@@ -1132,6 +1159,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
     const factAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a helpful assistant. Answer questions concisely.',
     });
 
@@ -1163,6 +1191,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
     async (model) => {
       const classifier = agent({
         model,
+        effort: 'none',
         system: 'You are a classifier. Respond with a single word category.',
       });
 
@@ -1209,6 +1238,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
 
       const chatAgent = agent({
         model,
+        effort: 'none',
         system: 'You are a helpful assistant. Keep answers to one sentence.',
       });
 
@@ -1248,6 +1278,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
   forEachProvider('BudgetExceededError thrown with finish_and_stop policy', async (model) => {
     const cheapAgent = agent({
       model,
+      effort: 'none',
       system: 'You are a helpful assistant. Keep answers to one word.',
     });
 
@@ -1256,7 +1287,7 @@ describe.skipIf(providers.length === 0)('Advanced Integration', () => {
       name: 'budget-finish-stop',
       input: z.object({}),
       handler: async (ctx) => {
-        return ctx.budget({ cost: '$0.0001', onExceed: 'finish_and_stop' }, async () => {
+        return ctx.budget({ cost: '$0.000001', onExceed: 'finish_and_stop' }, async () => {
           // 10 sequential calls — budget will trip mid-sequence if provider reports cost
           for (let i = 0; i < 10; i++) {
             await ctx.ask(cheapAgent, `Say word number ${i + 1}.`);
@@ -1297,13 +1328,15 @@ describe.skipIf(!hasOpenAI || !hasAnthropic)('Cross-provider agreement', () => {
     });
 
     const openaiExtractor = agent({
-      model: 'openai:gpt-4.1-nano',
+      model: `openai:${LIVE_MODELS.openaiChatTools}`,
+      effort: 'none',
       system:
         'You are a data extraction assistant. Always respond with valid JSON matching the requested schema. Be precise and factual.',
     });
 
     const anthropicExtractor = agent({
-      model: 'anthropic:claude-haiku-4-5',
+      model: `anthropic:${LIVE_MODELS.anthropic}`,
+      effort: 'none',
       system:
         'You are a data extraction assistant. Always respond with valid JSON matching the requested schema. Be precise and factual.',
     });

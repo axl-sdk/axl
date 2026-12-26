@@ -5,6 +5,7 @@ import { WorkflowContext } from '../context.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import { agent } from '../agent.js';
 import type { AxlEvent } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 /**
  * Live rows for the retry-turn-shape fix: a `validate` rejection must produce a
@@ -12,12 +13,13 @@ import type { AxlEvent } from '../types.js';
  * models that reject a terminal model turn and the Responses API that replays
  * encrypted reasoning on the assistant attempt.
  */
-const MATRIX: Array<{ key: string; uri: string }> = [
-  { key: 'GOOGLE_API_KEY', uri: 'google:gemini-3.6-flash' },
-  { key: 'GOOGLE_API_KEY', uri: 'google:gemini-3.5-flash-lite' },
-  { key: 'ANTHROPIC_API_KEY', uri: 'anthropic:claude-haiku-4-5' },
-  { key: 'OPENAI_API_KEY', uri: 'openai:gpt-4.1-nano' },
-  { key: 'OPENAI_API_KEY', uri: 'openai-responses:gpt-5-nano' },
+const MATRIX: Array<{ key: string; uri: string; effort: 'none' | 'low' }> = [
+  { key: 'GOOGLE_API_KEY', uri: 'google:gemini-3.6-flash', effort: 'none' },
+  { key: 'GOOGLE_API_KEY', uri: `google:${LIVE_MODELS.gemini}`, effort: 'none' },
+  { key: 'ANTHROPIC_API_KEY', uri: `anthropic:${LIVE_MODELS.anthropic}`, effort: 'none' },
+  { key: 'OPENAI_API_KEY', uri: `openai:${LIVE_MODELS.openai}`, effort: 'none' },
+  // Reasoning stays on so the retry replays encrypted reasoning.
+  { key: 'OPENAI_API_KEY', uri: `openai-responses:${LIVE_MODELS.openai}`, effort: 'low' },
 ];
 
 const ValueSchema = z.object({ value: z.number().int() });
@@ -46,7 +48,8 @@ for (const m of MATRIX) {
       });
       const attempts: number[] = [];
       const result = await ctx.ask(a, 'Return {"value": 7} exactly.', {
-        maxTokens: 512,
+        maxTokens: m.effort === 'none' ? 512 : 2048,
+        effort: m.effort,
         schema: ValueSchema,
         validate: (o) => {
           attempts.push(o.value);
@@ -94,12 +97,13 @@ describe.skipIf(!process.env.OPENAI_API_KEY)(
       const { ctx, events } = ctxLive();
       const a = agent({
         name: 'v',
-        model: 'openai-responses:gpt-5-nano',
+        model: `openai-responses:${LIVE_MODELS.openai}`,
         system: 'Reply with a single JSON object and nothing else.',
       });
       const seen: number[] = [];
       await ctx.ask(a, 'Return {"value": 1}.', {
-        maxTokens: 1024,
+        maxTokens: 2048,
+        effort: 'low',
         schema: ValueSchema,
         validateRetries: 3,
         validate: (o) => {
@@ -126,7 +130,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)(
       const { ctx, events } = ctxLive({ trace: { level: 'full' } });
       const a = agent({
         name: 'v',
-        model: 'anthropic:claude-haiku-4-5',
+        model: `anthropic:${LIVE_MODELS.anthropicManualThinking}`,
         system: 'Reply with a single JSON object and nothing else.',
       });
       const seen: number[] = [];

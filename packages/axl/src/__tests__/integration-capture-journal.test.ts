@@ -25,10 +25,11 @@ import { AxlRuntime } from '../runtime.js';
 import { tool } from '../tool.js';
 import { workflow } from '../workflow.js';
 import type { ChatMessage, StreamChunk } from '../providers/types.js';
+import { LIVE_MODELS } from './live-models.js';
 
-const OPENAI_MODEL = 'gpt-4.1-nano';
-const ANTHROPIC_MODEL = 'claude-haiku-4-5';
-const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const OPENAI_MODEL = LIVE_MODELS.openai;
+const ANTHROPIC_MODEL = LIVE_MODELS.anthropic;
+const GEMINI_MODEL = LIVE_MODELS.gemini;
 const geminiKey = process.env.GOOGLE_API_KEY ?? process.env.GEMINI_API_KEY;
 const pong: ChatMessage[] = [{ role: 'user', content: 'Reply with the single word: pong' }];
 
@@ -105,7 +106,7 @@ for (const providerId of ['openai', 'openai-responses'] as const) {
         if (tracerProvider) await runtime.initializeTelemetry();
         const facade = runtime.resolveProvider(`${providerId}:${OPENAI_MODEL}`).provider;
         const chat = await captured(runtime, () =>
-          facade.chat(pong, { model: OPENAI_MODEL, maxTokens: 32 }),
+          facade.chat(pong, { model: OPENAI_MODEL, maxTokens: 32, effort: 'none' }),
         );
         expect(chat.outcome.status).toBe('fulfilled');
         expect(chat.outcome.accounting.operations.total).toBe(1);
@@ -137,7 +138,11 @@ for (const providerId of ['openai', 'openai-responses'] as const) {
 
         const streamed = await captured(runtime, async () => {
           let done: Extract<StreamChunk, { type: 'done' }> | undefined;
-          for await (const chunk of facade.stream(pong, { model: OPENAI_MODEL, maxTokens: 32 })) {
+          for await (const chunk of facade.stream(pong, {
+            model: OPENAI_MODEL,
+            maxTokens: 32,
+            effort: 'none',
+          })) {
             if (chunk.type === 'done') done = chunk;
           }
           expect(done).toBeDefined();
@@ -168,6 +173,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('journal live — Anthropic', ()
       provider.chat([{ role: 'user', content: 'Write a complete paragraph about rivers.' }], {
         model: ANTHROPIC_MODEL,
         maxTokens: 1,
+        effort: 'none',
       }),
     );
     expect(outcome.status).toBe('fulfilled');
@@ -185,7 +191,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('journal live — Anthropic', ()
     const { outcome, records } = await captured(runtime, async () => {
       const iterator = provider.stream(
         [{ role: 'user', content: 'Write a long paragraph about a river, one word at a time.' }],
-        { model: ANTHROPIC_MODEL, maxTokens: 128, signal: controller.signal },
+        { model: ANTHROPIC_MODEL, maxTokens: 128, effort: 'none', signal: controller.signal },
       );
       let sawText = false;
       try {
@@ -233,7 +239,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('journal live — Anthropic', ()
     });
     const asker = agent({
       name: 'capture-replay',
-      model: `anthropic:${ANTHROPIC_MODEL}`,
+      model: `anthropic:${LIVE_MODELS.anthropicManualThinking}`,
       system: 'Use lookup_code to get the code, then answer with the code.',
       tools: [lookup],
       maxTurns: 2,
@@ -275,7 +281,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('journal live — Anthropic', ()
     const turnTwo = starts[1];
     expect(turnTwo.captured.truncated).toBe(false);
     expect(turnTwo.request?.options).toMatchObject({
-      model: ANTHROPIC_MODEL,
+      model: LIVE_MODELS.anthropicManualThinking,
       maxTokens: 1536,
       thinkingBudget: 1024,
       toolChoice: 'auto',

@@ -25,6 +25,7 @@ import type {
 } from '../providers/types.js';
 import { tool } from '../tool.js';
 import type { AxlEvent, ChatMessage } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // General audio input (Phase 4 / plan §7) live certification, rows GA1–GA8.
@@ -83,9 +84,9 @@ function generalAudioLiveEnabled(env: Record<string, string | undefined>): boole
 
 const RUN = generalAudioLiveEnabled(process.env);
 const GOOGLE_KEY = process.env.GOOGLE_API_KEY ?? process.env.GEMINI_API_KEY;
-const GEMINI_AUDIO_MODEL = process.env.GEMINI_AUDIO_MODEL ?? 'gemini-3.7-flash';
-const OPENAI_AUDIO_MODEL = process.env.OPENAI_AUDIO_MODEL ?? 'gpt-audio-1.5';
-const OPENROUTER_AUDIO_MODEL = process.env.OPENROUTER_AUDIO_MODEL ?? 'google/gemini-2.5-flash';
+const GEMINI_AUDIO_MODEL = process.env.GEMINI_AUDIO_MODEL ?? LIVE_MODELS.geminiAudio;
+const OPENAI_AUDIO_MODEL = process.env.OPENAI_AUDIO_MODEL ?? LIVE_MODELS.openaiAudio;
+const OPENROUTER_AUDIO_MODEL = process.env.OPENROUTER_AUDIO_MODEL ?? LIVE_MODELS.openrouterAudio;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 
@@ -451,11 +452,11 @@ const LIVE_RATES: Record<
   string,
   { input: number; cached: number; output: number; audioInput: number; audioOutput?: number }
 > = {
-  'gemini-3.7-flash': {
-    input: 0.75e-6,
-    cached: 0.075e-6,
-    output: 3.75e-6,
-    audioInput: 0.75e-6,
+  'gemini-3.5-flash-lite': {
+    input: 0.3e-6,
+    cached: 0.03e-6,
+    output: 2.5e-6,
+    audioInput: 0.3e-6,
   },
   'gpt-audio-1.5': {
     input: 2.5e-6,
@@ -1034,8 +1035,8 @@ describe('general audio local [GA5]: fail-closed providers', () => {
     registry.registerInstance('legacy', legacy);
 
     const lanes = [
-      ['anthropic', 'anthropic:claude-sonnet-4-5'],
-      ['openai-responses', 'openai-responses:gpt-4o-mini'],
+      ['anthropic', `anthropic:${LIVE_MODELS.anthropic}`],
+      ['openai-responses', `openai-responses:${LIVE_MODELS.openai}`],
       ['legacy', 'legacy:some-model'],
     ] as const;
 

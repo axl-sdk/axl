@@ -17,7 +17,7 @@ import type { EvalConfig, EvalProgressEvent } from '../types.js';
  * only via `pnpm --filter @axlsdk/eval test:integration`. Uses the cheapest
  * model and tiny payloads to keep spend negligible (~7 calls).
  */
-const cheapModel = 'openai:gpt-4.1-nano';
+const cheapModel = 'openai:gpt-6-luna';
 
 describe.skipIf(!process.env.OPENAI_API_KEY)(
   'Eval: concurrent llmScorer judges (live OpenAI)',
@@ -36,8 +36,8 @@ describe.skipIf(!process.env.OPENAI_API_KEY)(
         system:
           `You are a strict grader. Score from 0 to 1 how well the output satisfies this ` +
           `criterion: ${criterion}. Respond as JSON {"score": number, "reasoning": string}.`,
-        temperature: 0,
-        maxTokens: 200,
+        // Room for reasoning tokens ahead of the JSON verdict.
+        maxTokens: 1024,
       });
 
     it('runs multiple judges per item concurrently, scoring every item and tracking cost', async () => {

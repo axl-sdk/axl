@@ -1339,7 +1339,7 @@ describe('GeminiProvider', () => {
       },
     );
 
-    it('leaves gemini-3-flash-preview unpriced rather than billing an unverifiable rate', async () => {
+    it('prices gemini-3-flash-preview at its published rate', async () => {
       mockFetch({
         json: () =>
           Promise.resolve({
@@ -1356,8 +1356,7 @@ describe('GeminiProvider', () => {
         model: 'gemini-3-flash-preview',
       });
 
-      // Still a supported model -- usage is reported, cost is unknown.
-      expect(response.cost).toBeUndefined();
+      expect(response.cost).toBeCloseTo(100 * 0.5e-6 + 10 * 3e-6, 12);
       expect(response.usage).toMatchObject({
         prompt_tokens: 100,
         completion_tokens: 10,

@@ -261,7 +261,8 @@ function parseGeminiFunctionResponse(content: string): Record<string, unknown> {
 
 // ---------------------------------------------------------------------------
 // Per-token Standard-tier pricing (USD) for supported current Gemini models.
-// Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing.
+// Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing;
+// Gemini 4, 3 Flash Preview and the Flash-Lite audio rates on 2026-12-26.
 // The exact 3.6/3.7/3.8 Flash Standard rows have published promotional and
 // successor rates. Resolve the applicable schedule at each transport attempt's
 // dispatch; only the returned attempt contributes usage and cost.
@@ -281,12 +282,23 @@ type GeminiRate = {
    * billed at `input`, and text/image tokens are never billed at this rate — on
    * 2.5 Flash the two differ by more than 3x.
    *
-   * Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing:
-   * Gemini 3.7 Flash publishes one input price (including audio); Gemini 2.5
-   * Flash publishes "$0.30 (text / image / video), $1.00 (audio)". The
-   * 3.7 Flash audio rate follows its dated Standard input price below.
+   * Some models publish a separate audio price; others publish one input price
+   * that covers audio, and that price is repeated here.
    */
   audioInput?: number;
+  /**
+   * What uncached input costs, as a multiple of its rate, when the prompt is
+   * long enough to be written to the cache. Absent ⇒ writes are free.
+   */
+  cacheWriteMultiplier?: number;
+};
+
+/** One input price for text, images and audio; no long-context tier. */
+const GEMINI_4_PRICING: Readonly<Record<string, GeminiRate>> = {
+  'gemini-4-carbon': { input: 4e-6, cached: 0.2e-6, output: 20e-6, audioInput: 4e-6 },
+  'gemini-4-neon': { input: 3e-6, cached: 0.15e-6, output: 15e-6, audioInput: 3e-6 },
+  'gemini-4-hydrogen': { input: 1.5e-6, cached: 0.075e-6, output: 7.5e-6, audioInput: 1.5e-6 },
+  'gemini-helium': { input: 1.5e-6, cached: 0.075e-6, output: 7.5e-6, audioInput: 1.5e-6 },
 };
 
 const GEMINI_PRICING: Record<string, GeminiRate> = {
@@ -297,7 +309,8 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     longContext: { input: 2.5e-6, cached: 0.25e-6, output: 15e-6 },
   },
   'gemini-2.5-flash': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6, audioInput: 1e-6 },
-  'gemini-2.5-flash-lite': { input: 0.1e-6, cached: 0.01e-6, output: 0.4e-6 },
+  'gemini-2.5-flash-lite': { input: 0.1e-6, cached: 0.01e-6, output: 0.4e-6, audioInput: 0.3e-6 },
+  'gemini-3-flash-preview': { input: 0.5e-6, cached: 0.05e-6, output: 3e-6, audioInput: 1e-6 },
   'gemini-3.1-pro-preview': {
     input: 2e-6,
     cached: 0.2e-6,
@@ -310,9 +323,14 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     output: 12e-6,
     longContext: { input: 4e-6, cached: 0.4e-6, output: 18e-6 },
   },
-  'gemini-3.1-flash-lite': { input: 0.25e-6, cached: 0.025e-6, output: 1.5e-6 },
+  'gemini-3.1-flash-lite': {
+    input: 0.25e-6,
+    cached: 0.025e-6,
+    output: 1.5e-6,
+    audioInput: 0.5e-6,
+  },
   'gemini-3.5-flash': { input: 1.5e-6, cached: 0.15e-6, output: 9e-6 },
-  'gemini-3.5-flash-lite': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6 },
+  'gemini-3.5-flash-lite': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6, audioInput: 0.3e-6 },
   'gemini-3.6-flash': { input: 0.75e-6, cached: 0.075e-6, output: 3.75e-6 },
   'gemini-3.7-flash': {
     input: 0.75e-6,
@@ -321,6 +339,7 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     audioInput: 0.75e-6,
   },
   'gemini-3.8-flash': { input: 0.75e-6, cached: 0.075e-6, output: 3.75e-6 },
+  ...GEMINI_4_PRICING,
 };
 
 /**
@@ -371,8 +390,38 @@ const GEMINI_FLASH_SUCCESSOR_PRICING: Readonly<Record<string, GeminiRate>> = {
 
 const GEMINI_FLASH_SUCCESSOR_START_MS = Date.UTC(2027, 0, 1);
 
+/**
+ * From 2027-01-12 Google bills Gemini 4 cache writes at 1.25x the input rate.
+ * Caching is automatic, and no documented usage field says how many tokens were
+ * written, so all uncached input of a cacheable prompt is priced as written. The
+ * result is an upper bound, at most 25% high on uncached input: the safe
+ * direction for `ctx.budget()`, for the reasons given above.
+ *
+ * Google names the day but not the hour. We use midnight UTC: if the change
+ * follows US time instead, cost is overstated for a few hours.
+ *
+ * Required re-verification: `.claude/rules/releasing.md` gates releases on
+ * rechecking the date, the multiplier and whether a write count is reported.
+ */
+const GEMINI_4_CACHE_WRITE_PRICING: Readonly<Record<string, GeminiRate>> = {
+  ...GEMINI_FLASH_SUCCESSOR_PRICING,
+  ...Object.fromEntries(
+    Object.entries(GEMINI_4_PRICING).map(([model, rate]) => [
+      model,
+      { ...rate, cacheWriteMultiplier: 1.25 },
+    ]),
+  ),
+};
+
+const GEMINI_4_CACHE_WRITE_START_MS = Date.UTC(2027, 0, 12);
+
+/** Shortest prompt, cached and uncached tokens together, that Gemini 4 caches. */
+const GEMINI_4_MIN_CACHEABLE_TOKENS = 4096;
+
 function geminiRatesAtDispatch(at: number): Readonly<Record<string, GeminiRate>> {
-  return at < GEMINI_FLASH_SUCCESSOR_START_MS ? GEMINI_PRICING : GEMINI_FLASH_SUCCESSOR_PRICING;
+  if (at < GEMINI_FLASH_SUCCESSOR_START_MS) return GEMINI_PRICING;
+  if (at < GEMINI_4_CACHE_WRITE_START_MS) return GEMINI_FLASH_SUCCESSOR_PRICING;
+  return GEMINI_4_CACHE_WRITE_PRICING;
 }
 
 type GeminiPriceUsage = {
@@ -396,6 +445,8 @@ type GeminiPricingContext = {
   model: string;
   serviceTier?: unknown;
   eligibleRequest: boolean;
+  /** The request turned cache writes off, so no input is billed as written. */
+  cacheWritesOff: boolean;
   /** Captured on each transport dispatch; the returned attempt owns the billed usage. */
   rates?: Readonly<Record<string, GeminiRate>>;
 };
@@ -543,7 +594,7 @@ function isEligibleGeminiPricing(
 function estimateGeminiCost(
   model: string,
   usage: GeminiPriceUsage,
-  rates: GeminiPricingContext['rates'],
+  { rates, cacheWritesOff }: Pick<GeminiPricingContext, 'rates' | 'cacheWritesOff'>,
 ): number | undefined {
   const pricing = rates && Object.hasOwn(rates, model) ? rates[model] : undefined;
   const cached = usage.cachedTokens ?? 0;
@@ -589,11 +640,24 @@ function estimateGeminiCost(
   // is unpriced rather than billed at the short-context audio rate.
   if (crossesLongContext && audio > 0) return undefined;
   const rate = crossesLongContext ? pricing.longContext! : pricing;
+  const writeMultiplier =
+    cacheWritesOff || usage.inputTokens < GEMINI_4_MIN_CACHEABLE_TOKENS
+      ? 1
+      : (pricing.cacheWriteMultiplier ?? 1);
   return (
-    (usage.inputTokens - cached - audio) * rate.input +
+    (usage.inputTokens - cached - audio) * rate.input * writeMultiplier +
     cached * rate.cached +
-    audio * (pricing.audioInput ?? 0) +
+    audio * (pricing.audioInput ?? 0) * writeMultiplier +
     usage.outputTokens * rate.output
+  );
+}
+
+/** Matches the one spelling each transport accepts; anything else prices as written. */
+function hasMode(cacheControl: unknown, mode: 'off' | 'OFF'): boolean {
+  return (
+    cacheControl !== null &&
+    typeof cacheControl === 'object' &&
+    (cacheControl as { mode?: unknown }).mode === mode
   );
 }
 
@@ -665,7 +729,7 @@ const THINKING_BUDGETS: Record<string, number> = {
   max: 24576,
 };
 
-type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 type GeminiLevelModel = {
   /** Every level the model accepts, lowest first. Anything else is a 400. */
@@ -697,6 +761,10 @@ const GEMINI_LEVEL_MODELS: Readonly<Record<string, GeminiLevelModel>> = {
   // Live evidence: 3.7 and 3.8 Flash reject 'minimal'.
   'gemini-3.7-flash': { levels: LOW_TO_HIGH },
   'gemini-3.8-flash': { levels: LOW_TO_HIGH },
+  'gemini-4-carbon': { levels: LOW_TO_HIGH, noSamplingOrPrefill: true },
+  'gemini-4-neon': { levels: [...LOW_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
+  'gemini-4-hydrogen': { levels: [...LOW_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
+  'gemini-helium': { levels: [...MINIMAL_TO_HIGH, 'xhigh'], noSamplingOrPrefill: true },
 };
 
 function geminiLevelModel(model: string): GeminiLevelModel | undefined {
@@ -1463,7 +1531,7 @@ export class GeminiProvider implements Provider {
     ) {
       return undefined;
     }
-    return estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext.rates);
+    return estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext);
   }
 
   /**
@@ -1775,6 +1843,7 @@ export class GeminiProvider implements Provider {
         this.baseUrl === CANONICAL_GEMINI_BASE_URL &&
         isStandardGeminiRequestTier(body.serviceTier) &&
         this.isModeledInteractionRequest(body),
+      cacheWritesOff: hasMode(body.cache_control, 'off'),
     };
   }
 
@@ -1838,6 +1907,7 @@ export class GeminiProvider implements Provider {
       serviceTier: body.serviceTier,
       eligibleRequest:
         this.baseUrl === CANONICAL_GEMINI_BASE_URL && this.isTextOnlyClientRequest(body),
+      cacheWritesOff: hasMode(body.cacheControl, 'OFF'),
     };
   }
 
@@ -2291,7 +2361,7 @@ export class GeminiProvider implements Provider {
         json.usageMetadata?.serviceTier !== undefined &&
           !isDefinitiveStandardGeminiResponseTier(json.usageMetadata.serviceTier),
       )
-        ? estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext.rates)
+        ? estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext)
         : undefined;
 
     // Attach raw Gemini parts as providerMetadata so they can be sent back
@@ -2438,7 +2508,7 @@ export class GeminiProvider implements Provider {
           hasDefinitiveStandardResponseTier,
           hasInvalidResponseTier,
         )
-          ? estimateGeminiCost(effectiveModel, normalizedUsage.pricingUsage, pricingContext.rates)
+          ? estimateGeminiCost(effectiveModel, normalizedUsage.pricingUsage, pricingContext)
           : undefined;
       yield {
         type: 'done',

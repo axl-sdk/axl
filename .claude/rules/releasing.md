@@ -37,6 +37,15 @@ approval — see `CLAUDE.md`; this gate is for the release bump itself.)
   https://ai.google.dev/gemini-api/docs/pricing and update `GEMINI_FLASH_SUCCESSOR_PRICING`
   (or expire/remove it if Google has cancelled or changed the increase) before bumping the
   version. See the block comment on `GEMINI_FLASH_SUCCESSOR_PRICING` for the rationale.
+- **Gemini 4 cache writes (2027-01-12).** `GEMINI_4_CACHE_WRITE_PRICING` in the same file
+  bills uncached Gemini 4 and Helium input at 1.25x from 2027-01-12 00:00 UTC when the
+  prompt has at least 4,096 tokens. Before cutting any release, until this is confirmed
+  after that date, recheck the date, the multiplier and the token minimum against
+  https://ai.google.dev/gemini-api/docs/pricing and
+  https://ai.google.dev/gemini-api/docs/caching. Also check whether responses report how
+  many tokens were written: if they do, price only those at 1.25x instead of all uncached
+  input. If Google cancels or moves the change, update or remove the table before bumping
+  the version.
 
 1. Bump the version in all four `packages/*/package.json` together.
 2. Move `CHANGELOG.md` `[Unreleased]` → the new version (Keep a Changelog format).

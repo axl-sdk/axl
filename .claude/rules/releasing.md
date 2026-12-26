@@ -29,6 +29,9 @@ approval — see `CLAUDE.md`; this gate is for the release bump itself.)
 
 ## Time-bounded pricing gates
 
+- **Every release: compare the built-in price tables with the vendors' pages.** The page is
+  linked above each table in `packages/axl/src/providers/` (including `profiles/`). A stale
+  low price makes `ctx.budget()` allow too much spend, and no test catches it.
 - **Gemini Flash successor pricing (2026-12-01).** `packages/axl/src/providers/gemini.ts`
   encodes a dated successor rate table (`GEMINI_FLASH_SUCCESSOR_PRICING`) for Gemini
   3.6/3.7/3.8 Flash Standard that Google has published to take effect 2027-01-01. Before

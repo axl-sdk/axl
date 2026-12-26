@@ -88,8 +88,7 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
  * https://developers.openai.com/api/docs/pricing. Promotional rates are recorded
  * at their current value, never as a forward-dated transition: an announced
  * revert can be cancelled, and a clock-gated table then silently misprices from
- * the date it predicted. GPT-5.6 Sol's promotion is announced as running at
- * least through 2026-11-21; re-verify then instead of encoding the change here.
+ * the date it predicted.
  * This is deliberately private:
  * the public tuple API cannot faithfully express cache writes or context tiers.
  * Every catalog id is explicit; arbitrary siblings and unlisted snapshots
@@ -124,12 +123,13 @@ const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
   {
     aliases: ['gpt-5.6', 'gpt-5.6-sol'],
     snapshotBase: 'gpt-5.6-sol',
-    short: { input: 4 / M, cachedInput: 0.4 / M, cacheWrite: 5 / M, output: 20 / M },
+    // The launch promotion ended. Rechecked 2026-12-24.
+    short: { input: 5 / M, cachedInput: 0.5 / M, cacheWrite: 6.25 / M, output: 30 / M },
     long: withLongContext({
-      input: 4 / M,
-      cachedInput: 0.4 / M,
-      cacheWrite: 5 / M,
-      output: 20 / M,
+      input: 5 / M,
+      cachedInput: 0.5 / M,
+      cacheWrite: 6.25 / M,
+      output: 30 / M,
     }),
     contextBoundary: LONG_CONTEXT_BOUNDARY,
   },

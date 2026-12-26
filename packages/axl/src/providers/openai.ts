@@ -100,6 +100,79 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
  * never inherit an alias price.
  */
 const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
+  // The 6.1 Terra, 6.2 and 6.3 rows were read on 2026-12-24.
+  {
+    aliases: ['gpt-6.3-astra'],
+    short: {
+      input: 8 / M,
+      cachedInput: 0.4 / M,
+      cacheWrite: 10 / M,
+      cacheWrite12h: 20 / M,
+      output: 40 / M,
+    },
+    long: {
+      input: 16 / M,
+      cachedInput: 0.8 / M,
+      cacheWrite: 20 / M,
+      cacheWrite12h: 40 / M,
+      output: 60 / M,
+    },
+    contextBoundary: LONG_CONTEXT_BOUNDARY,
+  },
+  {
+    aliases: ['gpt-6.2-astra'],
+    short: {
+      input: 8 / M,
+      cachedInput: 0.4 / M,
+      cacheWrite: 10 / M,
+      cacheWrite12h: 20 / M,
+      output: 40 / M,
+    },
+    long: {
+      input: 16 / M,
+      cachedInput: 0.8 / M,
+      cacheWrite: 20 / M,
+      cacheWrite12h: 40 / M,
+      output: 60 / M,
+    },
+    contextBoundary: LONG_CONTEXT_BOUNDARY,
+  },
+  {
+    aliases: ['gpt-6.2-sol'],
+    short: {
+      input: 2 / M,
+      cachedInput: 0.1 / M,
+      cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
+      output: 10 / M,
+    },
+    long: {
+      input: 4 / M,
+      cachedInput: 0.2 / M,
+      cacheWrite: 5 / M,
+      cacheWrite12h: 10 / M,
+      output: 15 / M,
+    },
+    contextBoundary: LONG_CONTEXT_BOUNDARY,
+  },
+  {
+    aliases: ['gpt-6.1-terra'],
+    short: {
+      input: 1 / M,
+      cachedInput: 0.05 / M,
+      cacheWrite: 1.25 / M,
+      cacheWrite12h: 2.5 / M,
+      output: 5 / M,
+    },
+    long: {
+      input: 2 / M,
+      cachedInput: 0.1 / M,
+      cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
+      output: 7.5 / M,
+    },
+    contextBoundary: LONG_CONTEXT_BOUNDARY,
+  },
   {
     aliases: ['gpt-6-astra'],
     short: {
@@ -787,6 +860,12 @@ export type OpenAIModelDescriptor = {
   readonly sampling: Readonly<Record<OpenAIEndpoint, OpenAISamplingRestriction>>;
   readonly chatTools: OpenAIChatToolPolicy;
   /**
+   * Where a Responses request carries the system prompt. GPT-6.2 and later read
+   * `instructions` after `input` and never cache it, so their prompt goes at the
+   * start of `input` as a `developer` message instead.
+   */
+  readonly systemPlacement: 'instructions' | 'input';
+  /**
    * Axl validates the final merged request (after `providerOptions`) against
    * this descriptor and rejects forbidden combinations before dispatch.
    */
@@ -814,12 +893,17 @@ function bothEndpoints<T>(value: T): Readonly<Record<OpenAIEndpoint, T>> {
   return { chat: value, responses: value };
 }
 
+/** Levels of the GPT-6 models that can't turn reasoning off. */
+const ALWAYS_REASONING_CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+const ALWAYS_REASONING_EFFORTS = [...ALWAYS_REASONING_CHAT_EFFORTS, 'max'] as const;
+
 /** GPT-6 exact-model effort and tool policy for both endpoints. */
 function gpt6(
   id: string,
   responsesEfforts: readonly ReasoningEffort[],
   chatTools: OpenAIChatToolPolicy,
   chatEfforts: readonly ReasoningEffort[] = responsesEfforts,
+  systemPlacement: OpenAIModelDescriptor['systemPlacement'] = 'instructions',
 ): OpenAIModelDescriptor {
   return {
     id,
@@ -832,6 +916,7 @@ function gpt6(
     // `providerOptions` sampling field is rejected by the final-body check.
     sampling: bothEndpoints<OpenAISamplingRestriction>('unless-effort-none'),
     chatTools,
+    systemPlacement,
     validatesFinalBody: true,
     strictUsageTotals: true,
   };
@@ -848,6 +933,7 @@ function gpt56(id: string): OpenAIModelDescriptor {
     // Responses rejects temperature even at the provider-default effort.
     sampling: { chat: 'when-effort-sent', responses: 'always' },
     chatTools: 'allowed',
+    systemPlacement: 'instructions',
     validatesFinalBody: false,
     strictUsageTotals: false,
   };
@@ -855,14 +941,17 @@ function gpt56(id: string): OpenAIModelDescriptor {
 
 const OPENAI_EXACT_MODELS: ReadonlyMap<string, OpenAIModelDescriptor> = new Map(
   [
-    gpt6('gpt-6-astra', ['low', 'medium', 'high', 'xhigh', 'max'], 'never'),
-    // Live Chat Completions rejects max; Responses accepts it (2026-10-15).
-    gpt6('gpt-6.1-sol', ['low', 'medium', 'high', 'xhigh', 'max'], 'never', [
-      'low',
-      'medium',
-      'high',
-      'xhigh',
+    gpt6('gpt-6-astra', ALWAYS_REASONING_EFFORTS, 'never'),
+    // From 6.1 on, live Chat Completions rejects max and Responses accepts it
+    // (Sol 2026-10-15; Terra, 6.2 and 6.3 2026-12-24).
+    gpt6('gpt-6.1-sol', ALWAYS_REASONING_EFFORTS, 'never', ALWAYS_REASONING_CHAT_EFFORTS),
+    gpt6('gpt-6.1-terra', ['none', ...ALWAYS_REASONING_EFFORTS], 'effort-none-only', [
+      'none',
+      ...ALWAYS_REASONING_CHAT_EFFORTS,
     ]),
+    ...['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'].map((id) =>
+      gpt6(id, ALWAYS_REASONING_EFFORTS, 'never', ALWAYS_REASONING_CHAT_EFFORTS, 'input'),
+    ),
     gpt6('gpt-6-sol', ['none', 'low', 'medium', 'high', 'xhigh', 'max'], 'effort-none-only'),
     gpt6('gpt-6-luna', ['none', 'low', 'medium', 'high', 'xhigh', 'max'], 'effort-none-only'),
     gpt56('gpt-5.6'),
@@ -880,6 +969,7 @@ const O_SERIES_DESCRIPTOR: OpenAIModelDescriptor = {
   defaultEffort: 'medium',
   sampling: bothEndpoints('always'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -892,6 +982,7 @@ const GPT_5_PRO_DESCRIPTOR: OpenAIModelDescriptor = {
   defaultEffort: 'high',
   sampling: bothEndpoints('when-effort-sent'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -904,6 +995,7 @@ const DEFAULT_DESCRIPTOR: OpenAIModelDescriptor = {
   efforts: bothEndpoints(BASE_EFFORTS),
   sampling: bothEndpoints('never'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -929,6 +1021,7 @@ function gpt5FamilyDescriptor(model: string): OpenAIModelDescriptor {
     ...(none ? {} : { defaultEffort: 'medium' as const }),
     sampling: bothEndpoints('when-effort-sent'),
     chatTools: 'allowed',
+    systemPlacement: 'instructions',
     validatesFinalBody: false,
     strictUsageTotals: false,
   };
@@ -1256,7 +1349,7 @@ export class OpenAIProvider extends OpenAICompatibleProvider {
   }
 
   /** Report a clamped `effort` — Chat caps `'max'` at `'xhigh'` on GPT-5.6 and
-   *  GPT-6.1 Sol, and maps `'none'` to the model's supported floor. */
+   *  on GPT-6.1 and later, and maps `'none'` to the model's supported floor. */
   effortResolution(
     options: Pick<
       ChatOptions,

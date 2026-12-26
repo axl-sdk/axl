@@ -678,13 +678,15 @@ export type SchemaDiagnosticData =
  * new event type.
  */
 export type ReasoningContextReset = {
-  /** Number of thinking blocks dropped from this call's input. */
+  /** Number of earlier reasoning blocks dropped from this call's input: Anthropic
+   *  thinking blocks or OpenAI reasoning items. */
   droppedBlocks: number;
   /**
-   * Documented Anthropic reasons, `client_prefix_rewrite` when Axl itself
-   * removed thinking because an `AgentConfig.maxContext` summary rewrote the
+   * Why the provider dropped them, `client_prefix_rewrite` when Axl itself
+   * removed Anthropic thinking because an `AgentConfig.maxContext` summary rewrote the
    * prefix those blocks were signed against, and a safe bucket for future
-   * reasons; no paths or signed content.
+   * reasons; no paths or signed content. OpenAI's documented reasons use the same
+   * keys. Its routine `turn_boundary` removals aren't counted.
    */
   reasons: Partial<
     Record<

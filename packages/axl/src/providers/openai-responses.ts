@@ -27,6 +27,7 @@ import { OPENAI_DEFAULT_BASE_URL } from './default-endpoints.js';
 import { AdapterGovernors, type ScopeGovernor } from './governor-pool.js';
 import { assertSafeProviderBaseUrl } from '../http-transport.js';
 import type { InputContentPart, InputMediaSource } from '../input.js';
+import type { ReasoningContextReset } from '../types.js';
 import { UnsupportedModelInputError } from '../errors.js';
 import { firstRichPart, type RichModality } from './rich-input.js';
 import { openAIResponsesFinishReason, reportedString } from './response-metadata.js';
@@ -121,6 +122,34 @@ function toResponsesUsage(
     ...(audioInput !== undefined ? { audio_input_tokens: audioInput } : {}),
     ...(audioOutput !== undefined ? { audio_output_tokens: audioOutput } : {}),
   };
+}
+
+const REASONING_REMOVAL_REASONS: ReadonlyMap<unknown, keyof ReasoningContextReset['reasons']> =
+  new Map([
+    ['prefix_mismatch', 'prefix_binding_mismatch'],
+    ['model_mismatch', 'model_binding_mismatch'],
+    ['organization_mismatch', 'organization_binding_mismatch'],
+    ['end_user_mismatch', 'end_user_binding_mismatch'],
+  ]);
+
+/**
+ * Count the replayed reasoning items OpenAI removed from this call's input.
+ * `turn_boundary` is skipped: some models only ever use the current turn's
+ * reasoning, so that removal is routine.
+ */
+function normalizeReasoningRemovals(value: unknown): ReasoningContextReset | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const reasons: ReasoningContextReset['reasons'] = {};
+  let droppedBlocks = 0;
+  for (const entry of value as unknown[]) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const { action, type, reason } = entry as Record<string, unknown>;
+    if (action !== 'removed' || type !== 'reasoning' || reason === 'turn_boundary') continue;
+    const key = REASONING_REMOVAL_REASONS.get(reason) ?? 'other';
+    reasons[key] = (reasons[key] ?? 0) + 1;
+    droppedBlocks++;
+  }
+  return droppedBlocks > 0 ? { droppedBlocks, reasons } : undefined;
 }
 
 /**
@@ -404,13 +433,16 @@ export class OpenAIResponsesProvider implements Provider {
     const wireEffort = resolveOpenAIReasoningEffort(effectiveModel, resolved);
     const stripTemp = stripsPortableSampling(descriptor, 'responses', wireEffort);
 
-    // Extract system messages → instructions
-    const systemMessages = messages.filter((m) => m.role === 'system');
-    const nonSystemMessages = messages.filter((m) => m.role !== 'system');
+    // System messages go where the model can cache them. A raw `input` replaces
+    // everything built here, so the prompt then stays in `instructions`.
+    const systemInInput =
+      descriptor.systemPlacement === 'input' && !('input' in (options.providerOptions ?? {}));
+    const systemMessages = systemInInput ? [] : messages.filter((m) => m.role === 'system');
+    const inputMessages = systemInInput ? messages : messages.filter((m) => m.role !== 'system');
 
     const body: Record<string, unknown> = {
       model: effectiveModel,
-      input: this.buildInput(nonSystemMessages, effectiveModel),
+      input: this.buildInput(inputMessages, effectiveModel),
       store: false,
       stream,
     };
@@ -512,6 +544,14 @@ export class OpenAIResponsesProvider implements Provider {
             arguments: tc.function.arguments,
           });
         }
+      } else if (msg.role === 'system') {
+        if (msg.content.length === 0) continue;
+        input.push({
+          type: 'message',
+          role: 'developer',
+          content:
+            typeof msg.content === 'string' ? msg.content : responseImageParts(msg.content, model),
+        });
       } else if (msg.role === 'user' || msg.role === 'assistant') {
         // Inject reasoning items for assistant messages without tool calls too
         if (msg.role === 'assistant' && msg.providerMetadata?.openaiReasoningItems) {
@@ -618,6 +658,7 @@ export class OpenAIResponsesProvider implements Provider {
       reportedString(json.incomplete_details?.reason),
       toolCalls.length > 0,
     );
+    const reasoningContextReset = normalizeReasoningRemovals(json.input_transformations);
 
     return {
       content,
@@ -630,6 +671,7 @@ export class OpenAIResponsesProvider implements Provider {
       cost,
       costProvenance: tableEstimate(cost),
       providerMetadata,
+      ...(reasoningContextReset ? { diagnostics: { reasoningContextReset } } : {}),
     };
   }
 
@@ -801,6 +843,7 @@ export class OpenAIResponsesProvider implements Provider {
           (response?.output?.some((item) => item.type === 'function_call') ?? false) ||
             callIdMap.size > 0,
         );
+        const reasoningContextReset = normalizeReasoningRemovals(response?.input_transformations);
         return {
           type: 'done',
           ...finish,
@@ -812,6 +855,7 @@ export class OpenAIResponsesProvider implements Provider {
           cost,
           costProvenance: tableEstimate(cost),
           providerMetadata,
+          ...(reasoningContextReset ? { diagnostics: { reasoningContextReset } } : {}),
         };
       }
 
@@ -871,7 +915,7 @@ type ResponsesStreamEventData = {
 type ResponsesInputItem =
   | {
       type: 'message';
-      role: 'user' | 'assistant';
+      role: 'user' | 'assistant' | 'developer';
       content: string | Array<Record<string, unknown>>;
     }
   | { type: 'function_call'; call_id: string; name: string; arguments: string }
@@ -920,6 +964,8 @@ type ResponsesAPIResponse = {
     };
   };
   model?: string;
+  /** Reasoning items OpenAI removed from the input, with a reason for each. */
+  input_transformations?: unknown;
   service_tier?: unknown;
   serviceTier?: unknown;
 };

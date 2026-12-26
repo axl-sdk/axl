@@ -607,6 +607,7 @@ export class OpenAIResponsesProvider implements Provider {
             baseUrl: this.baseUrl,
             request,
             response: json,
+            cacheWriteDetails: json.usage?.input_tokens_details?.cache_write_tokens_details,
           })
         : undefined;
 
@@ -789,6 +790,8 @@ export class OpenAIResponsesProvider implements Provider {
                 baseUrl: this.baseUrl,
                 request,
                 response,
+                cacheWriteDetails:
+                  response?.usage?.input_tokens_details?.cache_write_tokens_details,
               })
             : undefined;
         const finish = openAIResponsesFinishReason(
@@ -911,6 +914,8 @@ type ResponsesAPIResponse = {
     input_tokens_details?: {
       cached_tokens?: number;
       cache_write_tokens?: number;
+      /** Cache writes by lifetime. Read only by the price estimator. */
+      cache_write_tokens_details?: unknown;
       audio_tokens?: unknown;
     };
   };

@@ -9,6 +9,7 @@ import type { RateLimitConfig } from './rate-limiter.js';
 import { OPENAI_DEFAULT_BASE_URL } from './default-endpoints.js';
 import {
   OpenAICompatibleProvider,
+  reportedTokenCount,
   type ProviderProfile,
   type PricingTable,
   type ReasoningEmit,
@@ -46,7 +47,10 @@ export const OPENAI_PRICING: PricingTable = {
 type OpenAIRates = {
   input: number;
   cachedInput?: number;
+  /** Cache writes with the default 30-minute lifetime. */
   cacheWrite?: number;
+  /** Cache writes with the 12-hour lifetime a caller can opt into on Responses. */
+  cacheWrite12h?: number;
   output: number;
 };
 
@@ -80,6 +84,7 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
   input: short.input * 2,
   cachedInput: short.cachedInput === undefined ? undefined : short.cachedInput * 2,
   cacheWrite: short.cacheWrite === undefined ? undefined : short.cacheWrite * 2,
+  cacheWrite12h: short.cacheWrite12h === undefined ? undefined : short.cacheWrite12h * 2,
   output: short.output * 1.5,
 });
 
@@ -97,38 +102,93 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
 const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
   {
     aliases: ['gpt-6-astra'],
-    short: { input: 10 / M, cachedInput: 1 / M, cacheWrite: 12.5 / M, output: 50 / M },
-    long: { input: 20 / M, cachedInput: 2 / M, cacheWrite: 25 / M, output: 75 / M },
+    short: {
+      input: 10 / M,
+      cachedInput: 1 / M,
+      cacheWrite: 12.5 / M,
+      cacheWrite12h: 25 / M,
+      output: 50 / M,
+    },
+    long: {
+      input: 20 / M,
+      cachedInput: 2 / M,
+      cacheWrite: 25 / M,
+      cacheWrite12h: 50 / M,
+      output: 75 / M,
+    },
     contextBoundary: LONG_CONTEXT_BOUNDARY,
   },
   {
     aliases: ['gpt-6.1-sol'],
     // Rechecked 2026-10-15 against https://developers.openai.com/api/docs/pricing.
-    short: { input: 2 / M, cachedInput: 0.1 / M, cacheWrite: 2.5 / M, output: 10 / M },
-    long: { input: 4 / M, cachedInput: 0.2 / M, cacheWrite: 5 / M, output: 15 / M },
+    short: {
+      input: 2 / M,
+      cachedInput: 0.1 / M,
+      cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
+      output: 10 / M,
+    },
+    long: {
+      input: 4 / M,
+      cachedInput: 0.2 / M,
+      cacheWrite: 5 / M,
+      cacheWrite12h: 10 / M,
+      output: 15 / M,
+    },
     contextBoundary: LONG_CONTEXT_BOUNDARY,
   },
   {
     aliases: ['gpt-6-sol'],
-    short: { input: 2 / M, cachedInput: 0.2 / M, cacheWrite: 2.5 / M, output: 10 / M },
-    long: { input: 4 / M, cachedInput: 0.4 / M, cacheWrite: 5 / M, output: 15 / M },
+    short: {
+      input: 2 / M,
+      cachedInput: 0.2 / M,
+      cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
+      output: 10 / M,
+    },
+    long: {
+      input: 4 / M,
+      cachedInput: 0.4 / M,
+      cacheWrite: 5 / M,
+      cacheWrite12h: 10 / M,
+      output: 15 / M,
+    },
     contextBoundary: LONG_CONTEXT_BOUNDARY,
   },
   {
     aliases: ['gpt-6-luna'],
-    short: { input: 0.1 / M, cachedInput: 0.01 / M, cacheWrite: 0.125 / M, output: 0.5 / M },
-    long: { input: 0.2 / M, cachedInput: 0.02 / M, cacheWrite: 0.25 / M, output: 0.75 / M },
+    short: {
+      input: 0.1 / M,
+      cachedInput: 0.01 / M,
+      cacheWrite: 0.125 / M,
+      cacheWrite12h: 0.25 / M,
+      output: 0.5 / M,
+    },
+    long: {
+      input: 0.2 / M,
+      cachedInput: 0.02 / M,
+      cacheWrite: 0.25 / M,
+      cacheWrite12h: 0.5 / M,
+      output: 0.75 / M,
+    },
     contextBoundary: LONG_CONTEXT_BOUNDARY,
   },
   {
     aliases: ['gpt-5.6', 'gpt-5.6-sol'],
     snapshotBase: 'gpt-5.6-sol',
     // The launch promotion ended. Rechecked 2026-12-24.
-    short: { input: 5 / M, cachedInput: 0.5 / M, cacheWrite: 6.25 / M, output: 30 / M },
+    short: {
+      input: 5 / M,
+      cachedInput: 0.5 / M,
+      cacheWrite: 6.25 / M,
+      cacheWrite12h: 12.5 / M,
+      output: 30 / M,
+    },
     long: withLongContext({
       input: 5 / M,
       cachedInput: 0.5 / M,
       cacheWrite: 6.25 / M,
+      cacheWrite12h: 12.5 / M,
       output: 30 / M,
     }),
     contextBoundary: LONG_CONTEXT_BOUNDARY,
@@ -136,11 +196,18 @@ const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
   {
     aliases: ['gpt-5.6-terra'],
     snapshotBase: 'gpt-5.6-terra',
-    short: { input: 2 / M, cachedInput: 0.2 / M, cacheWrite: 2.5 / M, output: 12 / M },
+    short: {
+      input: 2 / M,
+      cachedInput: 0.2 / M,
+      cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
+      output: 12 / M,
+    },
     long: withLongContext({
       input: 2 / M,
       cachedInput: 0.2 / M,
       cacheWrite: 2.5 / M,
+      cacheWrite12h: 5 / M,
       output: 12 / M,
     }),
     contextBoundary: LONG_CONTEXT_BOUNDARY,
@@ -148,11 +215,18 @@ const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
   {
     aliases: ['gpt-5.6-luna'],
     snapshotBase: 'gpt-5.6-luna',
-    short: { input: 0.2 / M, cachedInput: 0.02 / M, cacheWrite: 0.25 / M, output: 1.2 / M },
+    short: {
+      input: 0.2 / M,
+      cachedInput: 0.02 / M,
+      cacheWrite: 0.25 / M,
+      cacheWrite12h: 0.5 / M,
+      output: 1.2 / M,
+    },
     long: withLongContext({
       input: 0.2 / M,
       cachedInput: 0.02 / M,
       cacheWrite: 0.25 / M,
+      cacheWrite12h: 0.5 / M,
       output: 1.2 / M,
     }),
     contextBoundary: LONG_CONTEXT_BOUNDARY,
@@ -518,14 +592,37 @@ export type DirectOpenAIPricingContext = {
   baseUrl?: string;
   request?: Record<string, unknown>;
   response?: { service_tier?: unknown; serviceTier?: unknown };
+  /**
+   * The response's `cache_write_tokens_details`, unvalidated. It lives here and
+   * not on the public usage type because only pricing needs it.
+   */
+  cacheWriteDetails?: unknown;
 };
+
+/**
+ * How many of `total` cache-write tokens have the 12-hour lifetime, from the
+ * response's own breakdown. Without a breakdown, every write is priced at the
+ * default lifetime. `undefined` means the breakdown is malformed or doesn't add
+ * up to `total`, so the call can't be priced.
+ */
+function twelveHourCacheWrites(
+  details: DirectOpenAIPricingContext['cacheWriteDetails'],
+  total: number,
+): number | undefined {
+  if (details === undefined || details === null) return 0;
+  const { ttl_30m_tokens, ttl_12h_tokens } = details as Record<string, unknown>;
+  const short = reportedTokenCount(ttl_30m_tokens ?? 0);
+  const long = reportedTokenCount(ttl_12h_tokens ?? 0);
+  return short !== undefined && long !== undefined && short + long === total ? long : undefined;
+}
 
 /**
  * Internal native OpenAI estimator; undefined means deliberately unpriced.
  *
  * Audio-aware. The prompt splits into four disjoint buckets —
  * `cached + cacheWrite + audio + ordinary = prompt_tokens` — and the completion
- * splits into audio and text. Every bucket needs a published rate for the call
+ * splits into audio and text. Cache writes split again by lifetime when the
+ * response reports it. Every bucket needs a published rate for the call
  * to price at all: a missing rate, a missing count on an audio-bearing request,
  * or an arithmetic contradiction yields `undefined`, never a partial number and
  * never `0`.
@@ -585,6 +682,8 @@ export function estimateDirectOpenAICost(
   // if the two never overlap, so any co-occurrence is unpriced until a live
   // probe settles it (plan §9 L1 / V2), matching the long-context branch.
   if (audioInput > 0 && cached + cacheWrite > 0) return undefined;
+  const cacheWrite12h = twelveHourCacheWrites(context?.cacheWriteDetails, cacheWrite);
+  if (cacheWrite12h === undefined) return undefined;
   const crossesLongContext =
     entry.long !== undefined &&
     entry.contextBoundary !== undefined &&
@@ -596,7 +695,8 @@ export function estimateDirectOpenAICost(
   const rates = crossesLongContext ? entry.long! : entry.short;
   if (
     (cached > 0 && rates.cachedInput === undefined) ||
-    (cacheWrite > 0 && rates.cacheWrite === undefined)
+    (cacheWrite > cacheWrite12h && rates.cacheWrite === undefined) ||
+    (cacheWrite12h > 0 && rates.cacheWrite12h === undefined)
   ) {
     return undefined;
   }
@@ -605,7 +705,8 @@ export function estimateDirectOpenAICost(
   return (
     ordinary * rates.input +
     cached * (rates.cachedInput ?? 0) +
-    cacheWrite * (rates.cacheWrite ?? 0) +
+    (cacheWrite - cacheWrite12h) * (rates.cacheWrite ?? 0) +
+    cacheWrite12h * (rates.cacheWrite12h ?? 0) +
     audioInput * (entry.audio?.input ?? 0) +
     textOutput * rates.output +
     audioOutput * (entry.audio?.output ?? 0)

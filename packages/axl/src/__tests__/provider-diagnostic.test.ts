@@ -10,6 +10,7 @@ import { agent } from '../agent.js';
 import { tool } from '../tool.js';
 import { z } from 'zod';
 import { buildProviderError, markPossiblyBilled } from '../providers/errors.js';
+import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { __resetDiagnosticWarnings } from '../schema-diagnostics.js';
 
 // ── Harness ──────────────────────────────────────────────────────────────────
@@ -448,6 +449,56 @@ describe('a failed call the provider may have billed', () => {
     await expect(ctx.ask(echoAgent, 'hi')).rejects.toThrow('no response headers');
     expect(events.find((e) => e.type === 'agent_call_end')).toMatchObject({ unpriced: true });
     expect(events.find((e) => e.type === 'ask_end')).toMatchObject({ unpriced: true });
+  });
+
+  it('marks a failed context summary too', async () => {
+    const { ctx, events, provider } = makeCtx({
+      config: { contextManagement: { summaryModel: 'test:summary' } },
+    });
+    provider.chat = async () => {
+      throw markPossiblyBilled(
+        buildProviderError({ provider: 'test', status: 0, message: 'no response headers' }),
+      );
+    };
+    const long = 'word '.repeat(400);
+    (ctx as unknown as { sessionHistory: ChatMessage[] }).sessionHistory = Array.from(
+      { length: 8 },
+      (_, i): ChatMessage => ({ role: i % 2 ? 'assistant' : 'user', content: long }),
+    );
+    const summarizing = agent({ model: 'test:default', system: 'test', maxContext: 1200 });
+    await ctx.budget({ cost: '$1' }, async () => {
+      await expect(ctx.ask(summarizing, 'hi')).rejects.toThrow('no response headers');
+      expect(ctx.getBudgetStatus()?.unpriced).toBe(true);
+    });
+    const end = events.find((e) => e.type === 'agent_call_end');
+    expect(end).toMatchObject({ unpriced: true, data: { purpose: 'summary' } });
+  });
+
+  it('marks the budget when a real adapter gets no response headers', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('timeout'), { code: 'UND_ERR_HEADERS_TIMEOUT' }),
+      }),
+    );
+    try {
+      const registry = new ProviderRegistry();
+      registry.registerInstance('openai', new OpenAIResponsesProvider({ apiKey: 'test' }));
+      const ctx = new WorkflowContext({
+        input: 'x',
+        executionId: 'exec-headers-timeout',
+        config: {},
+        providerRegistry: registry,
+      });
+      await ctx.budget({ cost: '$1' }, async () => {
+        await expect(
+          ctx.ask(agent({ model: 'openai:gpt-6.2-sol', system: 'test' }), 'hi'),
+        ).rejects.toThrow('did not send the request again');
+        expect(ctx.getBudgetStatus()?.unpriced).toBe(true);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it('leaves an ordinary failure priced', async () => {

@@ -3877,10 +3877,12 @@ export class WorkflowContext<TInput = unknown> {
       // asks is one process-level surprise, while a different requested/effective
       // pair is a genuinely new one.
       `effort_clamped\0${ctx.provider.name ?? ''}\0${ctx.model}\0${resolution.requested}\0${resolution.effective}`,
+      // An unset effort's cause already names the model and the effort.
       (resolution.effective === 'unset'
-        ? `effort '${resolution.requested}' was not sent to `
-        : `effort '${resolution.requested}' was clamped to '${resolution.effective}' on `) +
-        `${ctx.provider.name ? `${ctx.provider.name} ` : ''}${ctx.model} — ${cause}. ` +
+        ? ''
+        : `effort '${resolution.requested}' was clamped to '${resolution.effective}' on ` +
+          `${ctx.provider.name ? `${ctx.provider.name} ` : ''}${ctx.model} — `) +
+        `${cause}. ` +
         `A 'provider_diagnostic' event carries the same detail per ask.`,
       this.config.diagnostics?.silent,
       'docs/observability.md#provider-diagnostics',
@@ -4178,6 +4180,7 @@ export class WorkflowContext<TInput = unknown> {
         model: summaryModelUri,
         duration: Date.now() - summaryStart,
         ...(providerError?.timing ? { timing: providerError.timing } : {}),
+        ...(isPossiblyBilled(error) ? { unpriced: true } : {}),
         data: {
           purpose: 'summary',
           response: '',
@@ -5913,6 +5916,7 @@ export class WorkflowContext<TInput = unknown> {
         duration: Date.now() - startedAt,
         ...(partial.cost !== undefined ? { cost: partial.cost } : {}),
         ...(partial.tokens ? { tokens: partial.tokens } : {}),
+        ...(partial.data.pricingStatus === 'unpriced' ? { unpriced: true } : {}),
         data: partial.data,
       });
     };
@@ -5925,7 +5929,10 @@ export class WorkflowContext<TInput = unknown> {
     const safeProviderFailure = (error: unknown, provider: string, model: string) => {
       const details =
         error && typeof error === 'object' ? (error as Record<string, unknown>) : undefined;
-      const accounting = normalizeTranscriptionAccounting(details?.usage, details?.pricingStatus);
+      const accounting = normalizeTranscriptionAccounting(
+        details?.usage,
+        details?.pricingStatus ?? (isPossiblyBilled(error) ? 'unpriced' : undefined),
+      );
       const cleanup = cleanupStatus(details?.cleanupStatus);
       const providerError = error instanceof ProviderError ? error : undefined;
       const diagnostics = providerError

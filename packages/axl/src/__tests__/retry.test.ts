@@ -80,6 +80,18 @@ describe('fetchWithRetry', () => {
       expect(isPossiblyBilled(failure)).toBe(true);
     });
 
+    it('stops after a timeout that follows an ordinary retry', async () => {
+      globalThis.fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+        .mockRejectedValue(headersTimeout()) as any;
+
+      const failure = await fetchWithRetry('https://example.com').catch((err: unknown) => err);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(isPossiblyBilled(failure)).toBe(true);
+    });
+
     it('still surfaces a caller abort as an abort', async () => {
       const controller = new AbortController();
       const reason = new Error('caller stopped');

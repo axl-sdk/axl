@@ -408,8 +408,8 @@ export async function fetchWithRetry(
               message:
                 `${provider} sent no response before Node's response-header timeout (five minutes ` +
                 `by default). Axl did not send the request again, because the provider may still ` +
-                `be working on it and may bill for it. Use streaming for answers that take this ` +
-                `long, or lower the effort.`,
+                `be working on it and may bill for it. If this was a long answer, use streaming ` +
+                `or lower the effort.`,
             }),
           );
         }

@@ -660,7 +660,7 @@ export type SchemaDiagnosticData =
  * honor a portable request knob verbatim.
  *
  *  - `effort_clamped` — the adapter clamped the unified `effort` to what the
- *    model actually accepts (Gemini 3.x cannot disable thinking; OpenAI Chat
+ *    model actually accepts (Gemini 3.x and later cannot disable thinking; OpenAI Chat
  *    Completions caps `'max'` at `'xhigh'`; Anthropic models that always think
  *    fall back to adaptive `'low'`). `requested` is the unified value the caller
  *    asked for; `effective` is the provider-native level actually sent, which is
@@ -1243,6 +1243,8 @@ type TranscriptionLifecycleEventV2 =
       model?: string;
       duration: number;
       cost?: number;
+      /** Set when the provider may have billed this but reported no cost. */
+      unpriced?: boolean;
       tokens?: { input?: number; output?: number };
       data: {
         status: 'completed' | 'failed' | 'aborted';

@@ -2592,7 +2592,7 @@ import type { AxlEvent, AxlEventType, AxlEventOf, AskScoped } from '@axlsdk/axl'
 |---|---|---|---|
 | `workflow_start` / `workflow_end` | — | `workflow`, `data: WorkflowStartData/WorkflowEndData` | Workflow lifecycle |
 | `transcription_start` | — | `transcriptionId`, `model?`, `data: { provider?, model?, audio: { source, bytes?, mediaType? } }` | Immediately before a dedicated `ctx.transcribe()` operation. `bytes` is present only for a bytes source; raw audio/base64/reference are never emitted. |
-| `transcription_end` | — | `transcriptionId`, `model?`, `duration`, `cost?`, `tokens?`, `data: { status, provider?, model?, audio?, text?, usage?, pricingStatus?, cleanupStatus?, error?, errorCode?, providerError?: { status, retryable, retryAfterMs?, requestId? } }` | Exactly once after transcription completes, fails, or aborts. Provider failures retain only safe HTTP diagnostics. `text` is present on an unredacted successful event and scrubbed by `trace.redact`; raw audio/base64/reference/provider body are never emitted. |
+| `transcription_end` | — | `transcriptionId`, `model?`, `duration`, `cost?`, `unpriced?`, `tokens?`, `data: { status, provider?, model?, audio?, text?, usage?, pricingStatus?, cleanupStatus?, error?, errorCode?, providerError?: { status, retryable, retryAfterMs?, requestId? } }` | Exactly once after transcription completes, fails, or aborts. Provider failures retain only safe HTTP diagnostics. `text` is present on an unredacted successful event and scrubbed by `trace.redact`; raw audio/base64/reference/provider body are never emitted. |
 | `ask_start` | `AskScoped` | `prompt: string` | Top of every `ctx.ask()` |
 | `ask_end` | `AskScoped` | `outcome: { ok: true, result } \| { ok: false, error }`, `cost`, `duration` | Every `ctx.ask()` exit. Ask-internal failures surface here, NOT via the workflow-level `error` event |
 | `agent_call_start` | `AskScoped` | `agent: string`, `model: string`, `turn: number`, `data: AgentCallStartData` | Before each LLM call, including context-management summary generation (`data.purpose: 'summary'`) |
@@ -2879,6 +2879,10 @@ timeout check.
 | `408`, `429`, `500`, `502`, `503`, `504`, `529` | `true` |
 | `0` (network) | `true` |
 | `400`, `401`, `403`, `404`, `409`, `413`, `422`, `425`, other 4xx | `false` (conservative default) |
+
+`retryable` doesn't mean the failed call was free. A call that got no response for five
+minutes, or a Claude `schema_enforcement_failed` response, can still be billed, so sending it
+again can cost twice. Axl never resends either one and marks the budget `unpriced`.
 
 `agent_call_end` events on a provider error also carry `data.status` and `data.retryable`
 (message in `data.error`); the raw `body` is never emitted. See `docs/observability.md`.

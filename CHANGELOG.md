@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.5] - 2026-12-26
+
 ### Added
 
 - **Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2.** Use `anthropic:claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2` or `claude-mythos-5-2`. They always think, so `effort: 'none'` becomes `low`, and `maxTokens` defaults to 16,384 to leave room for the answer. A long answer can therefore cost more than under the old 4,096 default; set `maxTokens` to cap it. Opus 5.6 and Fable 5.2 aren't available to organizations with zero data retention. See [Anthropic](docs/providers.md#anthropic).
@@ -2389,7 +2391,8 @@ Initial public open-source release on npm under the `@axlsdk` scope. No new feat
 - `createServer()` factory, `ConnectionManager` for channel subscriptions, `CostAggregator` for cost tracking
 - Eight panels: Agent Playground, Workflow Runner, Trace Explorer, Cost Dashboard, Memory Browser, Session Manager, Tool Inspector, Eval Runner
 
-[Unreleased]: https://github.com/axl-sdk/axl/compare/v0.27.4...HEAD
+[Unreleased]: https://github.com/axl-sdk/axl/compare/v0.27.5...HEAD
+[0.27.5]: https://github.com/axl-sdk/axl/compare/v0.27.4...v0.27.5
 [0.27.4]: https://github.com/axl-sdk/axl/compare/v0.27.3...v0.27.4
 [0.27.3]: https://github.com/axl-sdk/axl/compare/v0.27.2...v0.27.3
 [0.27.2]: https://github.com/axl-sdk/axl/compare/v0.27.1...v0.27.2

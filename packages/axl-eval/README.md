@@ -435,7 +435,7 @@ const studio = createStudioMiddleware({
 });
 ```
 
-See the [@axlsdk/studio README](../axl-studio/README.md#lazy-eval-loading) for details.
+See the [lazy eval loading](../../docs/studio-api.md#lazy-eval-loading) for details.
 
 ## Understanding Results
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { agent } from '../agent.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // providerOptions escape hatch — live API integration tests
@@ -15,10 +16,7 @@ import { agent } from '../agent.js';
 //      the API would error on invalid values or missing prerequisites.
 //      We include negative tests to confirm the API rejects bad params.
 //
-// Uses the cheapest modern models to minimize cost:
-//   OpenAI:    gpt-5-nano  ($0.05 / $0.40 per M tokens)
-//   Gemini:    gemini-2.5-flash ($0.30 / $2.50) + gemini-3.1-flash-lite ($0.25 / $1.50)
-//   Anthropic: claude-haiku-4-5 ($1.00 / $5.00)
+// Uses the cheap routine models in `live-models.ts` to minimize cost.
 // ---------------------------------------------------------------------------
 
 const hasOpenAI = !!process.env.OPENAI_API_KEY;
@@ -26,14 +24,14 @@ const hasAnthropic = !!process.env.ANTHROPIC_API_KEY;
 const hasGoogle = !!process.env.GOOGLE_API_KEY;
 
 // ---------------------------------------------------------------------------
-// OpenAI Chat Completions (gpt-5-nano)
+// OpenAI Chat Completions
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('providerOptions: OpenAI Chat Completions', () => {
-  const model = 'openai:gpt-5-nano';
+  const model = `openai:${LIVE_MODELS.openai}`;
 
   // Behavioral test: verbosity controls response length.
-  // GPT-5's verbosity param constrains how verbose the model's reply is.
+  // The verbosity param constrains how verbose the model's reply is.
   // 'low' should produce a shorter response than 'high' for the same prompt.
   it('verbosity: low produces shorter output than high', async () => {
     const prompt = 'Explain what the internet is and how it works.';
@@ -103,11 +101,11 @@ describe.skipIf(!hasOpenAI)('providerOptions: OpenAI Chat Completions', () => {
 });
 
 // ---------------------------------------------------------------------------
-// OpenAI Responses API (gpt-5-nano)
+// OpenAI Responses API
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('providerOptions: OpenAI Responses API', () => {
-  const model = 'openai-responses:gpt-5-nano';
+  const model = `openai-responses:${LIVE_MODELS.openai}`;
 
   // Behavioral test: verbosity on Responses API lives under text.verbosity
   // (different from Chat Completions where it's top-level — good test of nesting)
@@ -167,11 +165,11 @@ describe.skipIf(!hasOpenAI)('providerOptions: OpenAI Responses API', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Anthropic (claude-haiku-4-5)
+// Anthropic
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasAnthropic)('providerOptions: Anthropic', () => {
-  const model = 'anthropic:claude-haiku-4-5';
+  const model = `anthropic:${LIVE_MODELS.anthropic}`;
 
   // Validation test: Anthropic validates metadata.user_id format.
   // An invalid user_id type would be rejected, proving the param reaches the wire.
@@ -189,11 +187,11 @@ describe.skipIf(!hasAnthropic)('providerOptions: Anthropic', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Gemini 2.x (gemini-2.5-flash) — uses thinkingBudget code path
+// Gemini 2.x — uses thinkingBudget code path
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasGoogle)('providerOptions: Gemini 2.x', () => {
-  const model = 'google:gemini-2.5-flash';
+  const model = `google:${LIVE_MODELS.geminiThinkingBudget}`;
 
   // Validation test: safetySettings is a top-level Gemini param that the API
   // validates (rejects invalid categories/thresholds). If providerOptions didn't
@@ -257,11 +255,11 @@ describe.skipIf(!hasGoogle)('providerOptions: Gemini 2.x', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Gemini 3.x (gemini-3.5-flash-lite) — uses thinkingLevel code path
+// Gemini 3.x — uses thinkingLevel code path
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasGoogle)('providerOptions: Gemini 3.x', () => {
-  const model = 'google:gemini-3.5-flash-lite';
+  const model = `google:${LIVE_MODELS.gemini}`;
 
   it('passes safetySettings via providerOptions on 3.x model', async () => {
     const a = agent({

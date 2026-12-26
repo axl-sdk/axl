@@ -19,7 +19,7 @@ import {
   normalizeTranscriptionAccounting,
   normalizeTranscriptionRequest,
 } from '../transcription.js';
-import { ProviderError } from '../providers/errors.js';
+import { ProviderError, markPossiblyBilled } from '../providers/errors.js';
 
 function makeProvider(): TranscriptionProvider & { calls: TranscriptionProviderRequest[] } {
   const calls: TranscriptionProviderRequest[] = [];
@@ -172,6 +172,30 @@ describe('WorkflowContext.transcribe', () => {
     });
     expect(JSON.stringify(events)).not.toContain('do-not-leak');
     expect(JSON.stringify(events)).toContain('[redacted]');
+  });
+
+  it('marks the budget when the provider may have billed a failed transcription', async () => {
+    const { ctx, events } = makeContext({
+      capabilities: () => ({ sources: ['base64'] }),
+      async transcribe() {
+        throw markPossiblyBilled(
+          new ProviderError({ provider: 'test', status: 0, retryable: true, message: 'timeout' }),
+        );
+      },
+    });
+    await ctx.budget({ cost: '$1' }, async () => {
+      await expect(
+        ctx.transcribe({
+          model: 'test:stt',
+          audio: { type: 'base64', data: 'AQI=', mediaType: 'audio/wav' },
+        }),
+      ).rejects.toMatchObject({ pricingStatus: 'unpriced' });
+      expect(ctx.getBudgetStatus()?.unpriced).toBe(true);
+    });
+    expect(events.find((event) => event.type === 'transcription_end')).toMatchObject({
+      unpriced: true,
+      data: { status: 'failed', pricingStatus: 'unpriced' },
+    });
   });
 
   it('wraps provider errors safely while accounting a failed authoritative result once', async () => {

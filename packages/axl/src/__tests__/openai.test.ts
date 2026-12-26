@@ -10,6 +10,7 @@ import {
   estimateDirectOpenAICost,
   estimateOpenAICost,
 } from '../providers/openai.js';
+import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { priceFromTable } from '../providers/openai-compatible.js';
 
 it('keeps each public flat OpenAI price row aligned with the native catalog', () => {
@@ -1336,7 +1337,7 @@ describe('direct OpenAI Standard estimator', () => {
   });
 
   it('recognizes only exact aliases and documented snapshots', () => {
-    expect(estimateDirectOpenAICost('gpt-5.6', usage(100))).toBeCloseTo(600e-6, 12);
+    expect(estimateDirectOpenAICost('gpt-5.6', usage(100))).toBeCloseTo(800e-6, 12);
     expect(estimateDirectOpenAICost('gpt-4o-2024-05-13', usage(100))).toBeCloseTo(650e-6, 12);
     expect(estimateDirectOpenAICost('gpt-3.5-turbo-1106', usage(100))).toBeCloseTo(120e-6, 12);
     expect(estimateDirectOpenAICost('gpt-4o-2024-05-14', usage(100))).toBeUndefined();
@@ -1445,17 +1446,26 @@ describe('direct OpenAI Standard estimator', () => {
     expect(OPENAI_PRICING).not.toHaveProperty('o3-pro');
   });
 
+  it.each(['gpt-5.6', 'gpt-5.6-sol'])('prices every %s token category', (model) => {
+    expect(
+      estimateDirectOpenAICost(
+        model,
+        usage(1_000, 10, { cached_tokens: 300, cache_write_tokens: 200 }),
+      ),
+    ).toBeCloseTo((500 * 5 + 300 * 0.5 + 200 * 6.25 + 10 * 30) / 1_000_000, 12);
+  });
+
   it('changes full-request rates strictly above the long-context boundary', () => {
     expect(estimateDirectOpenAICost('gpt-5.6-sol', usage(271_999, 1))).toBeCloseTo(
-      (271_999 * 4 + 20) / 1_000_000,
+      (271_999 * 5 + 30) / 1_000_000,
       12,
     );
     expect(estimateDirectOpenAICost('gpt-5.6-sol', usage(272_000, 1))).toBeCloseTo(
-      (272_000 * 4 + 20) / 1_000_000,
+      (272_000 * 5 + 30) / 1_000_000,
       12,
     );
     expect(estimateDirectOpenAICost('gpt-5.6-sol', usage(272_001, 1))).toBeCloseTo(
-      (272_001 * 8 + 30) / 1_000_000,
+      (272_001 * 10 + 45) / 1_000_000,
       12,
     );
     expect(estimateDirectOpenAICost('gpt-5.4', usage(272_001, 1))).toBeCloseTo(
@@ -1549,6 +1559,35 @@ describe('OpenAIProvider.effortResolution', () => {
     ['gpt-4o', 'high'],
   ] as const)('reports nothing for honored %s effort %s', (model, effort) => {
     expect(new OpenAIProvider().effortResolution({ model, effort })).toBeUndefined();
+  });
+
+  it.each([
+    ['chat', new OpenAIProvider({ apiKey: 'test' })],
+    ['responses', new OpenAIResponsesProvider({ apiKey: 'test' })],
+  ])('reports an effort that %s drops for a model it does not recognize', (_name, provider) => {
+    expect(provider.effortResolution({ model: 'gpt-7-nova', effort: 'high' })).toMatchObject({
+      requested: 'high',
+      effective: 'unset',
+      clamped: true,
+      cause: expect.stringContaining('gpt-7-nova'),
+    });
+    expect(provider.effortResolution({ model: 'gpt-7-nova' })).toBeUndefined();
+    expect(
+      provider.effortResolution({
+        model: 'gpt-5.1',
+        effort: 'high',
+        providerOptions: { model: 'gpt-7-nova' },
+      }),
+    ).toMatchObject({ effective: 'unset' });
+  });
+
+  it('sends the same request to an unrecognized model with and without an effort', async () => {
+    const fetchMock = mockFetch({ json: () => Promise.resolve(chatResponse) });
+    const provider = new OpenAIProvider();
+    const ask = { model: 'gpt-7-nova', maxTokens: 1024 };
+    await provider.chat([{ role: 'user', content: 'Hello' }], { ...ask, effort: 'high' });
+    await provider.chat([{ role: 'user', content: 'Hello' }], ask);
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body);
   });
 
   it('reports nothing without an effort, or when thinkingBudget overrides it', () => {

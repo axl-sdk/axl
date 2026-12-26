@@ -143,7 +143,7 @@ for (const profile of BUILTIN_PROFILES) {
  * Usage:
  *   const registry = new ProviderRegistry();
  *   registry.register('custom', (config) => new MyProvider(config));
- *   const { provider, model } = registry.resolve('openai:gpt-4o', config);
+ *   const { provider, model } = registry.resolve('openai:gpt-6-luna', config);
  */
 export class ProviderRegistry {
   /** Cached provider instances, keyed by provider name */
@@ -239,9 +239,9 @@ export class ProviderRegistry {
    * Resolve a "provider:model" URI string into a Provider instance and model name.
    *
    * Supported formats:
-   *   - "openai:gpt-4o"        -> provider=openai, model=gpt-4o
-   *   - "anthropic:claude-3"   -> provider=anthropic, model=claude-3
-   *   - "gpt-4o"               -> uses defaultProvider from config, model=gpt-4o
+   *   - "openai:gpt-6-luna"        -> provider=openai, model=gpt-6-luna
+   *   - "anthropic:claude-haiku-5-5"   -> provider=anthropic, model=claude-haiku-5-5
+   *   - "gpt-6-luna"               -> uses defaultProvider from config, model=gpt-6-luna
    *   - undefined / empty      -> uses defaultProvider and defaultModel from config
    *
    * @param uri  Provider:model string, or just a model name
@@ -251,7 +251,12 @@ export class ProviderRegistry {
     if (!uri) {
       // Fall back to config defaults
       const providerName = config.defaultProvider ?? 'openai';
-      const model = config.defaultModel ?? 'gpt-4o';
+      const model = config.defaultModel;
+      if (!model) {
+        throw new Error(
+          'No model was given. Set the agent\'s `model` (e.g. "openai-responses:gpt-6.2-sol") or `defaultModel` in the Axl config.',
+        );
+      }
       return { provider: this.get(providerName, config), model };
     }
 
@@ -268,7 +273,7 @@ export class ProviderRegistry {
 
     if (!providerName || !model) {
       throw new Error(
-        `Invalid provider URI "${uri}". Expected format: "provider:model" (e.g. "openai:gpt-4o")`,
+        `Invalid provider URI "${uri}". Expected format: "provider:model" (e.g. "openai:gpt-6-luna")`,
       );
     }
 

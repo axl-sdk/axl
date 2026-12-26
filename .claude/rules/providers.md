@@ -72,3 +72,16 @@ per-provider quirks in the profile (allowed to rot), not in the engine.
 
 When you add a provider or change effort/thinking behavior, update `docs/providers.md` and
 the live-API integration tests (`__tests__/integration*.test.ts`, gated on API keys).
+
+## Adding or repricing models
+
+- Use first-party model, API, pricing, lifecycle and usage pages. Put the source URL and review
+  date in the comment above the table.
+- Add only documented IDs and snapshot formats. Unknown IDs stay pass-through and unpriced, and
+  siblings inherit nothing.
+- A missing billing field means unknown cost, never zero. Encode a future rate only when the
+  vendor has confirmed its date, and add a gate to `releasing.md`.
+- Add unit fixtures, run both live gates, and save a dated record in `docs/verification/` that
+  says what wasn't verified.
+- Design rules for cost provenance, admission, output defaults, price tables and system-prompt
+  placement: `.internal/spec/19-provider-expansion.md` §18.

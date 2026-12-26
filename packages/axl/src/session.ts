@@ -14,7 +14,7 @@ export type SessionOptions = {
     maxMessages?: number;
     /** When true and maxMessages is exceeded, summarize old messages instead of dropping them. Requires summaryModel to be set. Default: false. */
     summarize?: boolean;
-    /** Model URI to use for summarization (e.g., 'openai:gpt-4o-mini'). Required when summarize is true. */
+    /** Model URI to use for summarization (e.g., 'openai-responses:gpt-6-luna'). Required when summarize is true. */
     summaryModel?: string;
   };
   /** Whether an identical current session input is sent to the model once. Default: true. */

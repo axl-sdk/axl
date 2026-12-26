@@ -53,8 +53,8 @@ export type ToolDefinition = {
 /**
  * Unified effort level controlling how thoroughly the model responds.
  *
- * - `'none'` — Disable thinking/reasoning where supported. Gemini 3.x and
- *   always-on Claude models clamp to their minimum thinking level.
+ * - `'none'` — Disable thinking/reasoning where supported. Gemini 3.x, Gemini 4
+ *   and always-on Claude models clamp to their minimum thinking level.
  * - `'low'` through `'max'` — Increasing levels of reasoning depth and token spend.
  * - `'xhigh'` — Extra-high tier between `'high'` and `'max'`. Supported natively on
  *   Anthropic Opus 4.7 (`output_config.effort: 'xhigh'`) and OpenAI gpt-5.2+
@@ -68,7 +68,8 @@ export type ToolDefinition = {
  * - Anthropic older: thinking.budget_tokens fallback
  * - OpenAI o-series: reasoning_effort
  * - OpenAI GPT-5.x: reasoning.effort / reasoning_effort (xhigh on gpt-5.2+)
- * - Gemini 3.x: thinkingLevel (`'none'` → model min: `'minimal'` or `'low'` for 3.1 Pro; xhigh → 'high')
+ * - Gemini 3.x and later: thinkingLevel (`'none'` → model min, `'minimal'` or `'low'`;
+ *   xhigh is native on Gemini 4 Neon, 4 Hydrogen and Helium, else 'high')
  * - Gemini 2.x: thinkingBudget (`'none'` → 0; some models have minimums)
  */
 export type Effort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -109,7 +110,7 @@ export type ChatOptions = {
     onRetry?(): void;
   };
   /** How hard should the model try? Primary param for cost/quality tradeoff.
-   *  'none' disables thinking/reasoning (Gemini 3.x: maps to minimal).
+   *  'none' disables thinking/reasoning (Gemini 3.x and later: maps to the model minimum).
    *  Omit to use provider defaults. */
   effort?: Effort;
   /** Opt in to provider prompt caching of the stable request prefix (system
@@ -252,10 +253,17 @@ export interface Provider {
   realizesPromptCache?(model: string): boolean;
 
   /**
+   * Output-token limit the runtime sends for this model when neither the agent
+   * nor the ask sets `maxTokens`. Return `undefined`, or omit the method, for
+   * the usual 4096.
+   */
+  defaultMaxTokens?(model: string): number | undefined;
+
+  /**
    * How this provider resolved the unified `effort` knob for this request.
    *
    * Adapters clamp `effort` to what each model actually accepts (Gemini 3.x
-   * cannot disable thinking; OpenAI Chat Completions caps `'max'` at `'xhigh'`;
+   * and later cannot disable thinking; OpenAI Chat Completions caps `'max'` at `'xhigh'`;
    * Anthropic models that always think fall back to adaptive `'low'`). That
    * clamp used to be invisible to run provenance. The runtime calls this once
    * per ask, right after provider resolution, and emits a
@@ -268,8 +276,9 @@ export interface Provider {
    * resolving, so the report describes the model actually sent.
    *
    * Optional, and optional to answer: return `undefined` when there is nothing
-   * to report (no effort requested, the model is unknown, or the effort is
-   * honored verbatim). An adapter MAY also report an honored resolution with
+   * to report (no effort requested, or the effort is honored verbatim). Report
+   * `effective: 'unset'` when no reasoning control is sent because the adapter
+   * does not recognize the model. An adapter MAY also report an honored resolution with
    * `clamped: false`; the runtime stays silent for those.
    */
   effortResolution?(
@@ -290,7 +299,8 @@ export interface Provider {
 export type EffortResolution = {
   /** The unified effort the caller asked for. */
   requested: Effort;
-  /** The provider-native level actually sent (e.g. `'minimal'`, `'xhigh'`, `'low'`). */
+  /** The provider-native level actually sent (e.g. `'minimal'`, `'xhigh'`, `'low'`),
+   *  or `'unset'` when no reasoning control was sent. */
   effective: string;
   /** True when `effective` is not what `requested` asked for. */
   clamped: boolean;

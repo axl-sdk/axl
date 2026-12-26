@@ -12,11 +12,16 @@ import type {
   ProviderInputValidationRequest,
   ProviderInputValidationResult,
 } from './types.js';
-import type { ReasoningContextReset } from '../types.js';
+import type { CallTiming, ReasoningContextReset } from '../types.js';
 import { resolveThinkingOptions, resolveApiKey, type ApiKeySource } from './types.js';
 import { fetchWithRetry } from './retry.js';
 import { CallTimingRecorder, withCallTiming, withChatTiming } from './call-timing.js';
-import { buildProviderError } from './errors.js';
+import {
+  ProviderError,
+  buildProviderError,
+  extractRequestId,
+  markPossiblyBilled,
+} from './errors.js';
 import type { RateLimitConfig } from './rate-limiter.js';
 import { ANTHROPIC_DEFAULT_BASE_URL } from './default-endpoints.js';
 import { AdapterGovernors, type ScopeGovernor } from './governor-pool.js';
@@ -244,17 +249,41 @@ type ClaudeCapability = {
    * `thinking` neither is sent: the provider rejects `block_binding` there.
    * Verified per-model against
    * https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
-   * (2026-10-07): that doc names Claude Fable 5.1, Claude Opus 5.5, Claude
-   * Sonnet 5.5, and Claude Haiku 5.5, and accepts `block_binding` only with
+   * (2026-12-24): that doc names Claude Fable 5.1 and 5.2, Mythos 5.2, the
+   * Claude 5.5 family, and Opus and Sonnet 5.6, and accepts `block_binding` only with
    * adaptive thinking. It does not name Claude Fable 5 (legacy, also
    * `adaptive-always-on`), so this is an explicit per-model flag rather than
    * derived from the thinking mode. Re-verify against that page before adding
    * this flag to any other model.
    */
   thinkingBinding?: boolean;
+  /** Output limit sent when the caller sets no `maxTokens`. Absent means 4096. */
+  defaultMaxTokens?: number;
+};
+
+/**
+ * The request contract Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 share. It
+ * matches Opus 5.5, plus a default output limit with room for the thinking these
+ * models can't turn off.
+ */
+const CLAUDE_5_6_CAPABILITY: ClaudeCapability = {
+  thinking: 'adaptive-always-on',
+  effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  manualBudget: false,
+  stripTemperature: true,
+  forcedToolChoice: 'rejected',
+  defaultOnlySampling: true,
+  strictThinking: true,
+  thinkingBinding: true,
+  defaultMaxTokens: 16_384,
 };
 
 const CLAUDE_CAPABILITIES: Record<string, ClaudeCapability> = {
+  'claude-opus-5-6': CLAUDE_5_6_CAPABILITY,
+  'claude-sonnet-5-6': CLAUDE_5_6_CAPABILITY,
+  'claude-fable-5-2': CLAUDE_5_6_CAPABILITY,
+  // Limited availability. Anthropic documents it as the same model as Fable 5.2.
+  'claude-mythos-5-2': CLAUDE_5_6_CAPABILITY,
   // Thinking off is `between_tools` (progress updates between tool calls);
   // `disabled` is a provider 400. Forced tool choice is a 400.
   'claude-sonnet-5-5': {
@@ -406,7 +435,7 @@ type AnthropicRateCard = {
   output: number;
   /**
    * Cache-hit price as a fraction of base input. 0.1x on most models;
-   * Opus 5.5 is 0.05x and Fable 5.1 / Mythos 5.1 are 0.025x.
+   * Opus and Sonnet 5.5 / 5.6 are 0.05x, Fable and Mythos 5.1 / 5.2 are 0.025x.
    */
   cacheReadMultiplier?: number;
 };
@@ -427,6 +456,12 @@ type AnthropicRate = AnthropicRateCard & {
 const DEFAULT_CACHE_READ_MULTIPLIER = 0.1;
 
 const ANTHROPIC_RATES: Record<string, AnthropicRate> = {
+  // Claude 5.6 and 5.2 rows checked 2026-12-24 against
+  // https://platform.claude.com/docs/en/about-claude/pricing.
+  'claude-opus-5-6': { input: 4e-6, output: 20e-6, cacheReadMultiplier: 0.05 },
+  'claude-sonnet-5-6': { input: 2e-6, output: 10e-6, cacheReadMultiplier: 0.05 },
+  'claude-fable-5-2': { input: 8e-6, output: 40e-6, cacheReadMultiplier: 0.025 },
+  'claude-mythos-5-2': { input: 8e-6, output: 40e-6, cacheReadMultiplier: 0.025 },
   // Sonnet 5.5 cache reads are 0.05x ($0.10/MTok): the pricing table, its
   // footnote, the models overview, and the prompt-caching guide agree
   // (re-checked 2026-10-07).
@@ -474,6 +509,9 @@ export type AnthropicPriceUsage = {
 function isValidTokenCount(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
+
+/** Stop reason of a response that failed the schema enforcement the request asked for. */
+const SCHEMA_ENFORCEMENT_FAILED = 'schema_enforcement_failed';
 
 function anthropicStreamErrorStatus(type: string | undefined): number {
   switch (type) {
@@ -952,23 +990,17 @@ export class AnthropicProvider implements Provider {
         ? options.providerOptions.model
         : options.model;
     // A model with no capability entry passes through untouched: no `thinking`
-    // and no `output_config` are sent, so the requested effort silently has no
-    // effect. For an arbitrary pass-through ID that silence is deliberate --
-    // Axl makes no claim about a model it does not know.
-    //
-    // But a model Axl *prices* is one it claims to support, and dropping its
-    // primary reasoning knob without a word contradicts that claim: Claude
-    // Mythos would bill at $10/$50 while the caller believed their effort
-    // applied. Report the mismatch for priced-but-uncharacterized models only,
-    // leaving unpriced pass-through IDs as quiet as before.
-    if (ANTHROPIC_RATES[model] && !resolveClaudeCapability(model)) {
+    // and no `output_config` are sent, so the requested effort has no effect.
+    // Say so, priced or not. This is what happens to every model released after
+    // the installed version of Axl, and the caller asked for the setting.
+    if (!resolveClaudeCapability(model)) {
       return {
         requested: resolved.effort,
         effective: 'unset',
         clamped: true,
         cause:
-          `Axl has no capability entry for Anthropic ${model}, so no reasoning control was ` +
-          `sent and effort '${resolved.effort}' had no effect`,
+          `Axl does not recognize the reasoning controls of Anthropic ${model}, so effort ` +
+          `'${resolved.effort}' was not sent and had no effect`,
       };
     }
 
@@ -985,6 +1017,10 @@ export class AnthropicProvider implements Provider {
         config.clamp?.cause ??
         `Anthropic ${model} does not support effort '${resolved.effort}'; using '${effective}'`,
     };
+  }
+
+  defaultMaxTokens(model: string): number | undefined {
+    return resolveClaudeCapability(model)?.defaultMaxTokens;
   }
 
   inputCapabilities(model: string): { image?: { sources: readonly InputMediaSource['type'][] } } {
@@ -1171,6 +1207,9 @@ export class AnthropicProvider implements Provider {
     }
 
     const json = (await res.json()) as AnthropicMessageResponse;
+    if (json.stop_reason === SCHEMA_ENFORCEMENT_FAILED) {
+      throw this.schemaEnforcementError(res, recorder.chatTiming());
+    }
     return withChatTiming(recorder, this.parseResponse(json, pricingContext));
   }
 
@@ -1222,10 +1261,7 @@ export class AnthropicProvider implements Provider {
       throw new Error('Anthropic stream response has no body');
     }
 
-    yield* withCallTiming(
-      recorder,
-      this.parseSSEStream(res.body, pricingContext, res.headers, recorder),
-    );
+    yield* withCallTiming(recorder, this.parseSSEStream(res, res.body, pricingContext, recorder));
   }
 
   // ---------------------------------------------------------------------------
@@ -1421,7 +1457,7 @@ export class AnthropicProvider implements Provider {
     const body: Record<string, unknown> = {
       model: effectiveModel,
       messages: this.mapMessages(nonSystemMessages, effectiveModel),
-      max_tokens: options.maxTokens ?? 4096,
+      max_tokens: options.maxTokens ?? this.defaultMaxTokens(effectiveModel) ?? 4096,
       stream,
     };
 
@@ -1683,6 +1719,27 @@ export class AnthropicProvider implements Provider {
   // Internal: response parsing
   // ---------------------------------------------------------------------------
 
+  /**
+   * Anthropic answered with HTTP 200 but marked the output as not matching the
+   * schema or strict tool the request asked it to enforce. Its docs say to
+   * discard the response and run none of its tool calls, so the call fails. It
+   * was still billed.
+   */
+  private schemaEnforcementError(res: Response, timing: CallTiming | undefined): ProviderError {
+    return markPossiblyBilled(
+      new ProviderError({
+        provider: this.name,
+        status: res.status,
+        retryable: true,
+        message:
+          `Anthropic could not make the response match the requested schema (stop reason ` +
+          `'${SCHEMA_ENFORCEMENT_FAILED}'). The response was discarded. Trying again can succeed.`,
+        requestId: extractRequestId(res.headers),
+        timing,
+      }),
+    );
+  }
+
   private parseResponse(
     json: AnthropicMessageResponse,
     pricingContext: AnthropicPricingContext,
@@ -1767,9 +1824,9 @@ export class AnthropicProvider implements Provider {
   // ---------------------------------------------------------------------------
 
   private async *parseSSEStream(
+    res: Response,
     body: ReadableStream<Uint8Array>,
     pricingContext: AnthropicPricingContext,
-    responseHeaders: Headers,
     timing: CallTimingRecorder,
   ): AsyncGenerator<StreamChunk> {
     const reader = body.getReader();
@@ -1858,7 +1915,7 @@ export class AnthropicProvider implements Provider {
               throw buildProviderError({
                 provider: this.name,
                 status,
-                headers: responseHeaders,
+                headers: res.headers,
                 message: event.error?.message ?? 'Anthropic stream failed',
                 timing: timing.streamTiming(),
               });
@@ -1960,6 +2017,9 @@ export class AnthropicProvider implements Provider {
 
             case 'message_delta': {
               rawFinishReason = reportedString(event.delta?.stop_reason) ?? rawFinishReason;
+              if (rawFinishReason === SCHEMA_ENFORCEMENT_FAILED) {
+                throw this.schemaEnforcementError(res, timing.streamTiming());
+              }
               // A serving-model fallback can replace the initial transformations.
               const finalTransformations =
                 event.input_transformations ?? event.delta?.input_transformations;

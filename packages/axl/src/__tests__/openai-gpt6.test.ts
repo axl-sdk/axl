@@ -570,3 +570,118 @@ describe('GPT-6 Standard estimator', () => {
     expect(done?.cost).toBeCloseTo((100 * 2 + 10 * 10) / 1_000_000, 12);
   });
 });
+
+describe('12-hour cache writes', () => {
+  // [input, cached, 30m write, 12h write, output] in USD per million tokens.
+  const rows = [
+    ['gpt-6-astra', [10, 1, 12.5, 25, 50], [20, 2, 25, 50, 75]],
+    ['gpt-6.1-sol', [2, 0.1, 2.5, 5, 10], [4, 0.2, 5, 10, 15]],
+    ['gpt-6-sol', [2, 0.2, 2.5, 5, 10], [4, 0.4, 5, 10, 15]],
+    ['gpt-6-luna', [0.1, 0.01, 0.125, 0.25, 0.5], [0.2, 0.02, 0.25, 0.5, 0.75]],
+    ['gpt-5.6', [5, 0.5, 6.25, 12.5, 30], [10, 1, 12.5, 25, 45]],
+    ['gpt-5.6-sol', [5, 0.5, 6.25, 12.5, 30], [10, 1, 12.5, 25, 45]],
+    ['gpt-5.6-terra', [2, 0.2, 2.5, 5, 12], [4, 0.4, 5, 10, 18]],
+    ['gpt-5.6-luna', [0.2, 0.02, 0.25, 0.5, 1.2], [0.4, 0.04, 0.5, 1, 1.8]],
+  ] as const;
+
+  /** One Responses call whose usage reports `writes` cache-write tokens. */
+  async function costOf(
+    mode: 'chat' | 'stream',
+    model: string,
+    input: number,
+    writes: number | undefined,
+    details: unknown,
+    providerOptions?: Record<string, unknown>,
+  ) {
+    const response = {
+      model,
+      status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+      usage: {
+        input_tokens: input,
+        output_tokens: 7,
+        total_tokens: input + 7,
+        input_tokens_details: {
+          cached_tokens: 200,
+          cache_write_tokens: writes,
+          cache_write_tokens_details: details,
+        },
+      },
+    };
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          mode === 'chat'
+            ? JSON.stringify(response)
+            : `event: response.completed\ndata: ${JSON.stringify({ response })}\n\n`,
+        ),
+    ) as typeof fetch;
+    const provider = new OpenAIResponsesProvider({ apiKey: 'test' });
+    if (mode === 'chat') return provider.chat(message, { model, providerOptions });
+    for await (const chunk of provider.stream(message, { model, providerOptions })) {
+      if (chunk.type === 'done') return chunk;
+    }
+    throw new Error('no done chunk');
+  }
+
+  for (const mode of ['chat', 'stream'] as const) {
+    it.each(rows)(
+      `${mode} prices each lifetime at its own rate for %s`,
+      async (model, ...tiers) => {
+        for (const total of [272_000, 272_001]) {
+          const [input, cached, write30m, write12h, output] = tiers[total > 272_000 ? 1 : 0];
+          const result = await costOf(mode, model, total, 100, {
+            ttl_30m_tokens: 40,
+            ttl_12h_tokens: 60,
+          });
+          expect(result.cost).toBeCloseTo(
+            ((total - 300) * input + 200 * cached + 40 * write30m + 60 * write12h + 7 * output) /
+              1e6,
+            12,
+          );
+          // Internal pricing data stays off the public usage object.
+          expect(JSON.stringify(result.usage)).not.toContain('ttl');
+        }
+      },
+    );
+
+    it(`${mode} prices writes at the default lifetime without a breakdown`, async () => {
+      const expected = (700 * 2 + 200 * 0.1 + 100 * 2.5 + 7 * 10) / 1e6;
+      for (const details of [undefined, null]) {
+        // The request's own cache settings are not consulted.
+        const result = await costOf(mode, 'gpt-6.1-sol', 1_000, 100, details, {
+          prompt_cache_options: { ttl: '12h' },
+        });
+        expect(result.cost).toBeCloseTo(expected, 12);
+      }
+    });
+
+    it.each([
+      ['too few', 100, { ttl_30m_tokens: 40, ttl_12h_tokens: 59 }],
+      ['too many', 100, { ttl_30m_tokens: 100, ttl_12h_tokens: 60 }],
+      ['an unknown lifetime', 100, { ttl_30m_tokens: 40, ttl_24h_tokens: 60 }],
+      ['string counts', 100, { ttl_30m_tokens: '40', ttl_12h_tokens: 60 }],
+      ['negative counts', 100, { ttl_30m_tokens: 160, ttl_12h_tokens: -60 }],
+      ['a non-object', 100, 'all of them'],
+      ['no reported total', undefined, { ttl_30m_tokens: 40, ttl_12h_tokens: 60 }],
+    ])(`${mode} leaves a contradictory breakdown unpriced: %s`, async (_name, writes, details) => {
+      const result = await costOf(mode, 'gpt-6.1-sol', 1_000, writes, details);
+      expect(result.cost).toBeUndefined();
+    });
+  }
+
+  it('accepts a breakdown of zeros and a zero count left out', async () => {
+    const none = await costOf('chat', 'gpt-6.1-sol', 1_000, 0, {
+      ttl_30m_tokens: 0,
+      ttl_12h_tokens: 0,
+    });
+    expect(none.cost).toBeCloseTo((800 * 2 + 200 * 0.1 + 7 * 10) / 1e6, 12);
+    const only12h = await costOf('chat', 'gpt-6.1-sol', 1_000, 100, { ttl_12h_tokens: 100 });
+    expect(only12h.cost).toBeCloseTo((700 * 2 + 200 * 0.1 + 100 * 5 + 7 * 10) / 1e6, 12);
+  });
+
+  it('leaves 12-hour writes unpriced on a model with no published rate for them', async () => {
+    const result = await costOf('chat', 'gpt-5.5', 1_000, 100, { ttl_12h_tokens: 100 });
+    expect(result.cost).toBeUndefined();
+  });
+});

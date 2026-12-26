@@ -12,7 +12,7 @@ function geminiBillingLiveEnabled(env: Record<string, string | undefined>): bool
 
 const RUN = geminiBillingLiveEnabled(process.env);
 const HAS_KEY = !!(process.env.GOOGLE_API_KEY ?? process.env.GEMINI_API_KEY);
-const MODEL = 'gemini-3.7-flash';
+const MODEL = 'gemini-3.8-flash';
 
 type RawModality = { modality?: unknown; tokens?: unknown };
 type RawUsage = {

@@ -737,15 +737,15 @@ config change. The structured events always fire regardless.
 
 ### Provider diagnostics
 
-Not every model accepts every [`effort`](providers.md#effort) level. When the resolved
-provider has to send a different level than you asked for, the runtime emits one
-`provider_diagnostic` event per ask, before that ask's first `agent_call_start`, plus a
-deduped `console.warn`:
+A `provider_diagnostic` event tells you when a call succeeded but didn't do quite what you
+asked: the model doesn't have the [`effort`](providers.md#effort) level you set, its answer
+was cut off, or the provider discarded earlier reasoning.
 
 | `data.kind` | Fires when | Fields |
 |---|---|---|
-| `effort_clamped` | The provider sent a different native level than the requested `effort` | `requested`, `effective` (provider-native string), `cause`, `model`, `provider?` |
-| `reasoning_context_reset` | Anthropic dropped replayed thinking from one completed provider call, or Axl removed it before the ask's first model turn because a `maxContext` summary rewrote the signed prefix | `droppedBlocks`, counts by prefix, model, organization, or end-user binding mismatch in `reasons` (or `other` for an unrecognized reason), `client_prefix_rewrite` for Axl's own removal, `model`, `provider?` |
+| `effort_clamped` | Axl sent a different native level than the requested `effort`, or none because it doesn't recognize the model (`effective: 'unset'`). Once per ask, before its first `agent_call_start` | `requested`, `effective` (provider-native string), `cause`, `model`, `provider?` |
+| `output_truncated` | A response stopped at its output limit, so the answer is cut off or empty. Once per affected call, before its `agent_call_end` | `model`, `maxTokens`, `provider?` |
+| `reasoning_context_reset` | Anthropic or OpenAI dropped earlier reasoning from one completed provider call, or Axl removed Anthropic thinking before the ask's first model turn because a `maxContext` summary rewrote the text it was signed against | `droppedBlocks`, counts by prefix, model, organization, or end-user binding mismatch in `reasons` (or `other` for an unrecognized reason), `client_prefix_rewrite` for Axl's own removal, `model`, `provider?` |
 
 ```ts
 for await (const event of stream.lifecycle) {
@@ -756,11 +756,18 @@ for await (const event of stream.lifecycle) {
 }
 ```
 
-- No event means the effort was sent as requested (or the provider does not implement the
-  optional `Provider.effortResolution()` capability).
+- `output_truncated` doesn't change what the ask returns: you still get the text the model
+  produced. Raise `maxTokens`, or lower `effort` when the model spends its output on
+  reasoning. A limit set through raw `providerOptions` isn't reflected in `maxTokens`. It
+  relies on the provider's finish reason, so a custom provider needs to return
+  `finishReason: 'length'`.
+- No `effort_clamped` event means the effort was sent as requested, the model has no
+  reasoning to set (such as `gpt-4o`), or the provider does not implement the optional
+  `Provider.effortResolution()` capability.
 - `agent_call_start` keeps reporting the *requested* effort; join the two by `askId`.
-- The warning is deduped per distinct clamp and silenced by `AxlConfig.diagnostics.silent`
-  or `AXL_DIAGNOSTICS_SILENT=true`. The event is never silenced.
+- `effort_clamped` and `output_truncated` also log one `console.warn` per process for each
+  distinct clamp or cut-off model. `AxlConfig.diagnostics.silent` or
+  `AXL_DIAGNOSTICS_SILENT=true` silences the warning, never the event.
 - Redaction passes the event through unchanged; it carries no prompt or response content.
 - `reasoning_context_reset` fires once per affected provider call, including
   repeated calls in one tool loop, and once per ask with
@@ -772,6 +779,9 @@ for await (const event of stream.lifecycle) {
   events, even from custom providers; signed blocks and raw bodies never do.
   Studio shows the count and reason categories, and labels mixed
   priced/unpriced spend as a lower bound.
+- OpenAI reports removals on `openai-responses:` when the earlier conversation, system prompt,
+  model, organization or end user changed. Some models only use reasoning from the current
+  turn; that routine removal isn't reported. The session continues either way.
 - A provider whose `effortResolution()` throws or reports a malformed clamp fails the ask
   with that error.
 
@@ -984,7 +994,7 @@ const config = defineEval({ workflow: 'captured', dataset, scorers }); // your s
 // Score the saved answers; no new model calls.
 await runEval(config, recordedModelCall(), runtime);
 // Send each captured request again, here to a different model.
-await runEval(config, replayModelCall({ model: 'openai:gpt-4o' }), runtime);
+await runEval(config, replayModelCall({ model: 'openai-responses:gpt-6.2-sol' }), runtime);
 ```
 
 - `recordedModelCall()` scores the stored response; only LLM judges spend.
@@ -1208,6 +1218,9 @@ twice:
 | Anthropic, Google, OpenAI Responses | `gen_ai.system_instructions` |
 | OpenAI Chat Completions and compatible APIs | `gen_ai.input.messages`, as system-role turns |
 
+GPT-6.2 and later receive the system prompt inside `input`. It is still exported as
+`gen_ai.system_instructions`.
+
 **What's left out.** Media bytes, URLs and provider file references; rich
 system parts whose provider rendering is unknown; provider continuity metadata;
 credentials; and `providerOptions` values. Content comes from Axl's
@@ -1257,8 +1270,9 @@ Provider responses include detailed token usage. Reasoning and caching calls can
 ```
 
 Cost estimates use the exact model and observable billing dimensions. This includes
-model-specific OpenAI cache rates, Anthropic 5-minute/1-hour cache-write buckets, and exact
-Gemini cached-input rates. If a provider omits a required billing dimension, cost is
+model-specific OpenAI cache rates, OpenAI 30-minute/12-hour and Anthropic
+5-minute/1-hour cache-write buckets, exact Gemini cached-input rates, and an upper bound for
+[Gemini 4 cache writes](providers.md#gemini-4-cache-writes). If a provider omits a required billing dimension, cost is
 `undefined` instead of an optimistic estimate.
 
 ### `ctx.log()` as Span Events
@@ -1282,14 +1296,14 @@ When an agent has a `version` field, it appears in trace events and OTel span at
 
 ```typescript
 const PlanGenerator = agent({
-  model: 'anthropic:claude-sonnet-5-5',
+  model: 'anthropic:claude-sonnet-5-6',
   system: 'You are an expert fitness coach.',
   version: 'plan-v2.1',
 });
 ```
 
 ```
-[axl] step:1 agent_call_end | agent:PlanGenerator | version:plan-v2.1 | model:anthropic:claude-sonnet-5-5 | 2.1s | $0.008
+[axl] step:1 agent_call_end | agent:PlanGenerator | version:plan-v2.1 | model:anthropic:claude-sonnet-5-6 | 2.1s | $0.008
 ```
 
 This lets you correlate trace output to specific prompt versions, which is especially useful when comparing eval results.

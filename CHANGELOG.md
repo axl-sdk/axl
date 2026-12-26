@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.5] - 2026-12-26
+
+### Added
+
+- **Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2.** Use `anthropic:claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2` or `claude-mythos-5-2`. They always think, so `effort: 'none'` becomes `low`, and `maxTokens` defaults to 16,384 to leave room for the answer. A long answer can therefore cost more than under the old 4,096 default; set `maxTokens` to cap it. Opus 5.6 and Fable 5.2 aren't available to organizations with zero data retention. See [Anthropic](docs/providers.md#anthropic).
+- **GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.3 Astra.** Use `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` or `gpt-6.3-astra` with `openai-responses:` or `openai:`. Use `openai-responses:` for agents with tools. See [GPT-6 endpoint and pricing rules](docs/providers.md#gpt-6-endpoint-and-pricing-rules).
+- **System prompts can be cached on GPT-6.2 and later.** On `openai-responses:`, Axl sends the system prompt as the first `developer` message in `input`, because these models never cache `instructions`. If you also set `providerOptions.instructions`, it is sent alongside your system prompt instead of replacing it. Requests to earlier models don't change. See [System prompts on GPT-6.2 and later](docs/providers.md#system-prompts-on-gpt-62-and-later).
+- **Gemini 4 Carbon, Neon, Hydrogen and Helium.** Use `google:gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen` or `gemini-helium`. `effort: 'xhigh'` works on Neon, Hydrogen and Helium. These models always think, so `effort: 'none'` uses their lowest level, and `maxTokens` defaults to 16,384 to leave room for the answer. See [Google Gemini](docs/providers.md#google-gemini).
+- **Gemini 4 cost includes cache writes from January 12, 2027.** Google will charge 1.25x the input price for them but doesn't report how many tokens were written. For prompts of 4,096 tokens or more, Axl prices all uncached input at 1.25x, so reported cost can be up to 25% high on that input. See [Gemini 4 cache writes](docs/providers.md#gemini-4-cache-writes) to turn them off.
+- **Cut-off answers are reported.** When a model runs out of output tokens, the ask still returns what it wrote, and Axl now emits a `provider_diagnostic` event of kind `output_truncated` and warns once per model. Raise `maxTokens` or lower `effort` when you see it. Code that handles every `provider_diagnostic` kind needs a case for it. See [Provider diagnostics](docs/observability.md#provider-diagnostics).
+- **An `effort` that has no effect is reported.** On a Claude or OpenAI model this version of Axl doesn't recognize, `effort` isn't sent. You now get the usual `effort_clamped` event and warning, with `effective: 'unset'`. The request itself doesn't change.
+- **Reasoning that OpenAI discards is reported.** When OpenAI drops earlier reasoning, for example after you change the system prompt, you get the same `reasoning_context_reset` event as on Claude.
+- **`gemini-transcription:gemini-transcribe-1`.** It takes the same options as `gemini-3.5-transcribe`, which keeps working.
+- **More Gemini calls have a cost.** `gemini-3-flash-preview` is priced, and so is recorded audio on it and on the Flash-Lite models. Budgets now count this spend, so a cost limit can stop runs that it didn't before.
+- **Custom providers can set a default output limit per model.** Implement the optional `Provider.defaultMaxTokens(model)`. Without it the default stays 4096.
+
+### Changed
+
+- **An agent without a model fails with a clear error.** `ProviderRegistry.resolve()` used to fall back to `gpt-4o`, which OpenAI shuts down on January 14, 2027. Set the agent's `model`, or `defaultModel` in the config.
+- **A Gemini answer with images or audio that hits its output limit is returned.** It used to fail with `non-success status: incomplete`, although Google had billed it. You now get the text written so far and an `output_truncated` event, as with every other provider.
+- **Studio shows provider diagnostics without expanding the row.** The trace list says, for example, `Answer cut off: claude-opus-5-6 reached its output limit`, and highlights cut-off answers.
+- **Gemini effort messages name the model.** The `cause` on an `effort_clamped` diagnostic says, for example, `gemini-3.8-flash cannot disable thinking` instead of `Gemini 3.x models cannot disable thinking`.
+
+### Fixed
+
+- **DeepSeek, Groq and Mistral prices are current.** Groq's `gpt-oss` input cost about twice what Axl reported, and `deepseek-v4-pro` at least 1.5 times as much, so budgets allowed too much spend. DeepSeek Flash, which had no cost at all, is priced, and so are DeepSeek's peak hours and Groq's `qwen/qwen3.8-27b`. Expect higher reported costs. The Llama models Groq retired no longer have a price.
+- **Gemini calls that spend their whole output limit on thinking are counted.** Google bills them, but Axl recorded no tokens and no cost, and didn't mark the budget `unpriced`.
+- **A slow answer is no longer requested and billed up to three times.** When a non-streaming call got no response for five minutes, Node gave up and Axl sent it again, up to twice, while the provider could still be working on the first one. It is now sent once. The error explains the limit, and the budget is marked `unpriced`. Use streaming for answers that take this long.
+- **`gpt-5.6-sol` and `gpt-5.6` cost is no longer too low.** OpenAI's launch price ended. Axl now uses the current $5 input / $30 output per million tokens, with $0.50 cached input and $6.25 cache writes.
+- **12-hour OpenAI cache writes are no longer priced at half their cost.** On GPT-5.6 and later, Axl now uses the 2.5x input rate for tokens OpenAI reports as written for 12 hours. If the reported counts don't add up, `cost` is absent.
+- **A Claude response that failed Anthropic's own schema enforcement is no longer returned as an answer.** This applies when you turn enforcement on through `providerOptions` on models after 5.5. The ask fails with a retryable `ProviderError`, and no tool runs. See [When a response doesn't match an enforced schema](docs/providers.md#when-a-response-doesnt-match-an-enforced-schema).
+
 ## [0.27.4] - 2026-11-08
 
 ### Fixed
@@ -1685,7 +1717,7 @@ for await (const e of stream.stringStream({ path: '/summary' })) {
 ```
 
 - **`stream.stringStream(opts?)` / `ctx.events.stringStream(opts?)`.** Listener-based view yielding `StringStreamEvent` (`{ askId, agent?, path, delta, accumulated, attempt }`). `path` is an RFC 6901 JSON Pointer (`/summary`, `/sources/0/title`); filter by `path` and/or `askId`. Bind your UI to `accumulated` for typewriter UX. Late subscribers see current state on first iteration; doesn't race the main iterator.
-- **`stringStreamFromEvents(source, opts?)`** for browser SPAs consuming raw events over WebSocket / SSE — same API, pure ECMAScript, zero Node deps, in its own tree-shakeable module. [Recipe in the observability docs](./docs/observability.md#recipe-typewriter-rendering-on-the-wire-browser-spa).
+- **`stringStreamFromEvents(source, opts?)`** for browser SPAs consuming raw events over WebSocket / SSE — same API, pure ECMAScript, zero Node deps, in its own tree-shakeable module. [Recipe in the observability docs](./docs/observability.md#recipe-typewriter-rendering-on-an-authorized-wire-trusted-browseroperator-client).
 - **New `string_delta` AxlEvent variant** — the wire primitive behind the views (`data: { path, delta }` per chunk). Stream-only (never persisted to `ExecutionInfo.events`). New exports: `StringDeltaData`, `StringStreamEvent`, `StringStreamFilter`.
 
 **Heads up:** typewriter renders on the leaf agent, not a router — agents with `handoffs` don't emit `string_delta` (handoffs are tools, and streaming gates off when tools are bound). The schema root must be an object (`z.array(...)` is gated off — wrap it). Paths must start with `/` (`path: 'summary'` throws). Subscribe before the first `ctx.ask()` — the streaming path activates only when an observer is already present (`const events = ctx.events;` on the handler's first line).
@@ -2359,7 +2391,8 @@ Initial public open-source release on npm under the `@axlsdk` scope. No new feat
 - `createServer()` factory, `ConnectionManager` for channel subscriptions, `CostAggregator` for cost tracking
 - Eight panels: Agent Playground, Workflow Runner, Trace Explorer, Cost Dashboard, Memory Browser, Session Manager, Tool Inspector, Eval Runner
 
-[Unreleased]: https://github.com/axl-sdk/axl/compare/v0.27.4...HEAD
+[Unreleased]: https://github.com/axl-sdk/axl/compare/v0.27.5...HEAD
+[0.27.5]: https://github.com/axl-sdk/axl/compare/v0.27.4...v0.27.5
 [0.27.4]: https://github.com/axl-sdk/axl/compare/v0.27.3...v0.27.4
 [0.27.3]: https://github.com/axl-sdk/axl/compare/v0.27.2...v0.27.3
 [0.27.2]: https://github.com/axl-sdk/axl/compare/v0.27.1...v0.27.2

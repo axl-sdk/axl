@@ -184,19 +184,19 @@ const myAgent = agent({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `name` | `string` | model string or `Agent_N` | Display name used in traces |
-| `model` | `string \| (ctx) => string` | **required** | Provider URI (e.g., `'openai-responses:gpt-6-sol'`, `'anthropic:claude-sonnet-5-5'`). Function form enables dynamic model routing |
+| `model` | `string \| (ctx) => string` | **required** | Provider URI (e.g., `'openai-responses:gpt-6.2-sol'`, `'anthropic:claude-sonnet-5-6'`). Function form enables dynamic model routing |
 | `system` | `string \| (ctx) => string` | **required** | System prompt. Function form enables per-request customization |
 | `tools` | `Tool[]` | `[]` | Tools this agent can call. Acts as an ACL — the agent cannot call tools not in this list |
 | `handoffs` | `HandoffDescriptor[] \| (ctx) => HandoffDescriptor[]` | `[]` | Agents this agent can hand off to. Function form receives `{ metadata?: Record<string, unknown> }` for dynamic routing (see below) |
 | `mcp` | `string[]` | `[]` | MCP server names to connect. Tools from these servers are merged into the agent's tool set |
 | `mcpTools` | `string[]` | — | Whitelist: only expose these specific MCP tools |
 | `temperature` | `number` | provider default | LLM sampling temperature |
-| `maxTokens` | `number` | `4096` | Maximum tokens in the LLM response |
-| `effort` | `Effort` | — | Unified effort level: `'none'` \| `'low'` \| `'medium'` \| `'high'` \| `'xhigh'` \| `'max'`. Exact model and endpoint capabilities determine whether a tier is sent, clamped, or omitted. GPT-6.1 Sol clamps `'none'` to `'low'` on both OpenAI endpoints; `'max'` is native on Responses and clamps to `'xhigh'` on Chat. Clamps are reported by a `provider_diagnostic` event. GPT-5.6 has the same `'max'` endpoint split. Claude 5 supports native `'max'`; earlier families keep their documented caps |
-| `thinkingBudget` | `number` | — | Explicit thinking token budget (advanced). Overrides effort-based allocation. On models that allow it, `0` disables thinking while keeping effort; Claude Opus 5.5 and Fable 5.1 instead use adaptive thinking at the low floor, and Claude Sonnet 5.5 and Haiku 5.5 disable thinking only at effort `high` or below. |
+| `maxTokens` | `number` | `4096`; `16384` on Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, Gemini 4 and Helium, or what a custom provider's `defaultMaxTokens(model)` returns | Maximum tokens in the LLM response, reasoning included. A response that hits it emits [`provider_diagnostic`](./observability.md#provider-diagnostics) `output_truncated` |
+| `effort` | `Effort` | — | Unified effort level: `'none'` \| `'low'` \| `'medium'` \| `'high'` \| `'xhigh'` \| `'max'`. Exact model and endpoint capabilities determine whether a tier is sent, clamped, or omitted. See [how `effort` maps to each provider](providers.md#how-effort-maps-to-each-provider). A clamp, or an effort that can't be sent because Axl doesn't recognize the model, is reported by a `provider_diagnostic` event |
+| `thinkingBudget` | `number` | — | Explicit thinking token budget (advanced). Overrides effort-based allocation. On models that allow it, `0` disables thinking while keeping effort; Claude models that always think instead use adaptive thinking at the low floor, and Claude Sonnet 5.5 and Haiku 5.5 disable thinking only at effort `high` or below. |
 | `promptCache` | `boolean` | `false` | Opt in to caching the agent's stable prefix (system prompt + tool definitions). Anthropic: one `cache_control` breakpoint on the first system block, so runtime-injected summaries and the user turn are never cached. OpenAI and Gemini cache automatically — no-op there. Off by default because a prefix that changes every call (a `system` built from `ctx.metadata`) pays the write premium with no reads. See [providers.md#prompt-caching](providers.md#prompt-caching) |
 | `includeThoughts` | `boolean` | — | Return reasoning summaries in responses. Supported on OpenAI Responses API and Gemini |
-| `toolChoice` | `'auto' \| 'none' \| 'required' \| { type: 'function', function: { name } }` | — | Tool choice strategy: `'auto'` lets the model decide, `'none'` forbids tool use, `'required'` forces at least one tool call, or specify a function name to force a specific tool. Claude Opus 5.5, Fable 5.1, and Sonnet 5.5 reject forced choices before dispatch; Claude Haiku 5.5 accepts them. |
+| `toolChoice` | `'auto' \| 'none' \| 'required' \| { type: 'function', function: { name } }` | — | Tool choice strategy: `'auto'` lets the model decide, `'none'` forbids tool use, `'required'` forces at least one tool call, or specify a function name to force a specific tool. Claude Opus and Sonnet 5.5 and 5.6, Fable 5.1 and 5.2, and Mythos 5.2 reject forced choices before dispatch; Claude Haiku 5.5 accepts them. |
 | `stop` | `string[]` | — | Stop sequences — generation stops when any sequence is encountered. Not supported by the `openai-responses` provider (silently ignored) |
 | `providerOptions` | `Record<string, unknown>` | — | Provider-specific options shallow-merged into the raw API request body via `Object.assign`. Not portable across providers. See [shallow merge caveat](providers.md#provideroptions) |
 | `maxTurns` | `number` | `25` | Maximum tool-call loop iterations before throwing `MaxTurnsError`. **A "turn" in axl is one provider call inside a single `ctx.ask()`** — not a user↔assistant exchange. Schema/validate/guardrail retries also consume turns. See [Sessions → Turns vs. Exchanges](#turns-vs-exchanges) |
@@ -494,7 +494,7 @@ Resolves a `provider:model` URI to `{ provider, model }`.
 
 **Breaking in 0.24:** the returned provider is a **scoped facade**, not the registered instance, so `resolveProvider(uri).provider === registeredInstance` is now `false`. Facade identity is stable per runtime per adapter, so caching a resolution still works. See [the migration guide](./migration/eval-accounting.md).
 
-The facade routes `chat`/`stream` through accounting and budget admission whenever a `trackOutcome` scope is active, and forwards everything else to the adapter: custom properties, accessors, class private-field methods, property writes, capability methods (`inputCapabilities`, `validateInput`, `nativeStructuredOutputSupport`, `realizesPromptCache`, `effortResolution`, `reportsRequestLifecycle`) and ordinary `instanceof`. Exotic reflection — a custom `Symbol.hasInstance`, identity-keyed maps — is not guaranteed. Outside a scope it delegates verbatim, with no admission check and no accounting. A `stream` resolves its scope at the **first `next()`**, not when the generator is built.
+The facade routes `chat`/`stream` through accounting and budget admission whenever a `trackOutcome` scope is active, and forwards everything else to the adapter: custom properties, accessors, class private-field methods, property writes, capability methods (`inputCapabilities`, `validateInput`, `nativeStructuredOutputSupport`, `realizesPromptCache`, `defaultMaxTokens`, `effortResolution`, `reportsRequestLifecycle`) and ordinary `instanceof`. Exotic reflection — a custom `Symbol.hasInstance`, identity-keyed maps — is not guaranteed. Outside a scope it delegates verbatim, with no admission check and no accounting. A `stream` resolves its scope at the **first `next()`**, not when the generator is built.
 
 ---
 
@@ -544,7 +544,7 @@ const data = await ctx.ask(myAgent, 'Extract the user profile', {
 | `retryFeedback` | `RetryFeedbackHook` | — | Rewrite (or abort) the corrective turn the model sees when the guardrail, schema, or validate gate rejects an attempt. See [Custom retry feedback](#custom-retry-feedback) |
 | `metadata` | `Record<string, unknown>` | — | Merged with workflow metadata and passed to dynamic `model`/`system` selector functions |
 | `temperature` | `number` | agent config | Override sampling temperature for this call |
-| `maxTokens` | `number` | agent config or `4096` | Override max tokens for this call |
+| `maxTokens` | `number` | agent config, else the same default | Override max tokens for this call |
 | `effort` | `Effort` | agent config | Override effort level for this call |
 | `thinkingBudget` | `number` | agent config | Override thinking budget for this call |
 | `promptCache` | `boolean` | agent config | Override prompt caching of the stable prefix for this call |
@@ -657,7 +657,7 @@ to `ctx.ask()` when a normal text agent should analyze it.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `model` | `string` | Required `provider:model` transcription URI. Built-ins accept `openai-transcription:gpt-transcribe`, `gemini-transcription:gemini-3.5-transcribe`, or any nonblank `openrouter-transcription:<vendor/model>` URI; registered custom adapters define their own models. OpenRouter endpoint/model compatibility is decided upstream. |
+| `model` | `string` | Required `provider:model` transcription URI. Built-ins accept `openai-transcription:gpt-transcribe`, `gemini-transcription:gemini-transcribe-1` (or `gemini-3.5-transcribe`), or any nonblank `openrouter-transcription:<vendor/model>` URI; registered custom adapters define their own models. OpenRouter endpoint/model compatibility is decided upstream. |
 | `audio` | `RecordedAudioSource` | Required `{ type: 'bytes', data, mediaType }`, `{ type: 'base64', data, mediaType }`, or matching `{ type: 'provider-file', provider, reference, mediaType? }`. Inline decoded data is capped at 25 MiB before copying/decoding. No URL, path, stream, or realtime source. |
 | `language` | `string` | Optional provider-supported language hint. |
 | `timestamps` | `'segment' \| 'word'` | Optional; validated against the exact adapter capability. |
@@ -2592,7 +2592,7 @@ import type { AxlEvent, AxlEventType, AxlEventOf, AskScoped } from '@axlsdk/axl'
 |---|---|---|---|
 | `workflow_start` / `workflow_end` | — | `workflow`, `data: WorkflowStartData/WorkflowEndData` | Workflow lifecycle |
 | `transcription_start` | — | `transcriptionId`, `model?`, `data: { provider?, model?, audio: { source, bytes?, mediaType? } }` | Immediately before a dedicated `ctx.transcribe()` operation. `bytes` is present only for a bytes source; raw audio/base64/reference are never emitted. |
-| `transcription_end` | — | `transcriptionId`, `model?`, `duration`, `cost?`, `tokens?`, `data: { status, provider?, model?, audio?, text?, usage?, pricingStatus?, cleanupStatus?, error?, errorCode?, providerError?: { status, retryable, retryAfterMs?, requestId? } }` | Exactly once after transcription completes, fails, or aborts. Provider failures retain only safe HTTP diagnostics. `text` is present on an unredacted successful event and scrubbed by `trace.redact`; raw audio/base64/reference/provider body are never emitted. |
+| `transcription_end` | — | `transcriptionId`, `model?`, `duration`, `cost?`, `unpriced?`, `tokens?`, `data: { status, provider?, model?, audio?, text?, usage?, pricingStatus?, cleanupStatus?, error?, errorCode?, providerError?: { status, retryable, retryAfterMs?, requestId? } }` | Exactly once after transcription completes, fails, or aborts. Provider failures retain only safe HTTP diagnostics. `text` is present on an unredacted successful event and scrubbed by `trace.redact`; raw audio/base64/reference/provider body are never emitted. |
 | `ask_start` | `AskScoped` | `prompt: string` | Top of every `ctx.ask()` |
 | `ask_end` | `AskScoped` | `outcome: { ok: true, result } \| { ok: false, error }`, `cost`, `duration` | Every `ctx.ask()` exit. Ask-internal failures surface here, NOT via the workflow-level `error` event |
 | `agent_call_start` | `AskScoped` | `agent: string`, `model: string`, `turn: number`, `data: AgentCallStartData` | Before each LLM call, including context-management summary generation (`data.purpose: 'summary'`) |
@@ -2610,7 +2610,7 @@ import type { AxlEvent, AxlEventType, AxlEventOf, AskScoped } from '@axlsdk/axl'
 | `string_delta` | `AskScoped` | `attempt: number`, `data: StringDeltaData` (`{ path: string, delta: string }`) | Per-chunk character-level deltas inside string VALUES of progressive structured output. Same gating as `partial_object` (schema set, no tools, root is `ZodObject`). **Important:** `handoffs: [...]` configured on an agent registers as tools internally, so a router agent never emits `string_delta` — only the handoff target (or any leaf agent with no tools and a schema) does. `path` is an RFC 6901 JSON Pointer to the string field (`/summary`, `/sources/0/title`); `delta` is the unescaped chars added in this chunk. Designed for chat-style typewriter rendering of long string fields — see `AxlStream.stringStream` / `AxlEventBus.stringStream` view helpers below. Stream-only; never persisted to `ExecutionInfo.events` |
 | `verify` | `AskScoped` | `data: VerifyData` | `ctx.verify()` completes (pass or fail) |
 | `schema_diagnostic` | `AskScoped` | `data: SchemaDiagnosticData` (`kind`-discriminated) | A silent structured-output cliff was detected (oversized appended/tool schema, dropped `.refine()`s, streaming disabled, or `schemaPrompt:'none'` with no guidance). One per ask per cliff. Threshold + silencing via `AxlConfig.diagnostics`. See [observability.md#schema-diagnostics](./observability.md#schema-diagnostics) |
-| `provider_diagnostic` | `AskScoped` | `data: ProviderDiagnosticData` (`kind`-discriminated) | `effort_clamped` reports requested and effective effort once per ask before dispatch. `reasoning_context_reset` reports safe dropped-thinking reason counts once per affected Anthropic provider call after completion, and once per ask before its first model turn when an ask-level summary removed thinking itself (`reasons.client_prefix_rewrite`). Silencing via `AxlConfig.diagnostics` suppresses only the paired effort warning. See [observability.md#provider-diagnostics](./observability.md#provider-diagnostics) |
+| `provider_diagnostic` | `AskScoped` | `data: ProviderDiagnosticData` (`kind`-discriminated) | `effort_clamped` reports requested and effective effort once per ask before dispatch (`effective: 'unset'` when Axl doesn't recognize the model). `output_truncated` reports each response that stopped at its output limit, with the `maxTokens` in effect. `reasoning_context_reset` reports safe dropped-thinking reason counts once per affected Anthropic or OpenAI Responses call after completion, and once per ask before its first model turn when an ask-level summary removed thinking itself (`reasons.client_prefix_rewrite`). Silencing via `AxlConfig.diagnostics` suppresses only the paired warnings. See [observability.md#provider-diagnostics](./observability.md#provider-diagnostics) |
 | `guardrail` / `schema_check` / `validate` | `Partial<AskScoped>` | `data: GuardrailData/SchemaCheckData/ValidateData` | Per-gate retry events emitted alongside `pipeline` |
 | `log` | `Partial<AskScoped>` | `data: unknown` | `ctx.log()` user event |
 | `memory_remember` / `memory_recall` / `memory_forget` | `Partial<AskScoped>` | `data: MemoryEventData` | Memory ops audit |
@@ -2879,6 +2879,10 @@ timeout check.
 | `408`, `429`, `500`, `502`, `503`, `504`, `529` | `true` |
 | `0` (network) | `true` |
 | `400`, `401`, `403`, `404`, `409`, `413`, `422`, `425`, other 4xx | `false` (conservative default) |
+
+`retryable` doesn't mean the failed call was free. A call that got no response for five
+minutes, or a Claude `schema_enforcement_failed` response, can still be billed, so sending it
+again can cost twice. Axl never resends either one and marks the budget `unpriced`.
 
 `agent_call_end` events on a provider error also carry `data.status` and `data.retryable`
 (message in `data.error`); the raw `body` is never emitted. See `docs/observability.md`.
@@ -3178,7 +3182,7 @@ Configuration for `llmScorer()`.
 | `schema` | `z.ZodType<{ score: number; ... }>` | `z.object({ score: z.number(), reasoning: z.string() })` | Response schema — converted to JSON Schema and included in the prompt so the LLM knows the exact structure to produce |
 | `temperature` | `number` | `0.2` | Low for scoring consistency. Dropped on models that reject sampling (Claude 5.x, GPT-6 while reasoning); tune `effort` instead. |
 | `maxTokens` | `number` | provider default | Cap on response tokens |
-| `effort` | `Effort` | provider default | Unified reasoning/thinking level (`'none' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'`). On reasoning-capable judges (GPT-5.x and GPT-6, Claude Opus 4.5+, Sonnet 4.6+, and the Claude 5.x family, Gemini 3.x), `'high'` or `'max'` materially improves calibration. Provider-specific mapping (`xhigh` clamps, `none` semantics, etc.) lives on the [`Effort`](#effort) type — judges follow the same rules as agents |
+| `effort` | `Effort` | provider default | Unified reasoning/thinking level (`'none' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'`). On reasoning-capable judges (GPT-5.x and GPT-6, Claude Opus 4.5+, Sonnet 4.6+, and the Claude 5.x family, Gemini 3.x), `'high'` or `'max'` materially improves calibration. Provider-specific mapping (`xhigh` clamps, `none` semantics, etc.) lives on the [`effort`](providers.md#effort) section — judges follow the same rules as agents |
 | `thinkingBudget` | `number` | — | Precise thinking-token budget override; `0` disables thinking while keeping `effort` for output control (Anthropic). On other providers, simply disables reasoning |
 | `includeThoughts` | `boolean` | provider default | Surface reasoning summaries in the judge's response. Effective on Gemini and the `openai-responses:` provider; no-op on Anthropic and OpenAI Chat Completions (`openai:`). Resolved to `false` if unset |
 | `stop` | `string[]` | — | Stop sequences forwarded to the provider |

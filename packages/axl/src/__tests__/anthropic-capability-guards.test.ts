@@ -55,6 +55,16 @@ const replay: ChatMessage[] = [
 const sentBody = (fetcher: ReturnType<typeof fetchOk>) =>
   JSON.parse(fetcher.mock.calls[0][1].body) as Record<string, unknown>;
 
+// Models that carry every guard field.
+const guarded = [
+  'claude-opus-5-5',
+  'claude-fable-5-1',
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
+  'claude-fable-5-2',
+  'claude-mythos-5-2',
+];
+
 // Models with a capability entry but none of the split guard fields.
 const unguarded = ['claude-opus-5', 'claude-sonnet-5', 'claude-fable-5', 'claude-opus-4-8'];
 
@@ -130,7 +140,7 @@ describe('Anthropic capability guards act only on models that declare them', () 
   });
 });
 
-describe.each(['claude-opus-5-5', 'claude-fable-5-1'])('%s keeps every guard', (model) => {
+describe.each(guarded)('%s keeps every guard', (model) => {
   it.each([
     [{ tool_choice: { type: 'any' } }, 'forced tool choice'],
     [{ tool_choice: { type: 'tool', name: 'calc' } }, 'forced tool choice'],
@@ -189,27 +199,24 @@ describe.each(['claude-opus-5-5', 'claude-fable-5-1'])('%s keeps every guard', (
 // Fable 5.1 return 400 for `top_p: 1` ("`top_p` is deprecated for this
 // model.") and for `temperature` + `top_p` together ("`temperature` and
 // `top_p` cannot both be specified for this model.").
-describe.each(['claude-opus-5-5', 'claude-fable-5-1'])(
-  '%s raw sampling matches the provider rule',
-  (model) => {
-    it.each([
-      [{ top_p: 1 }, 'top_p'],
-      [{ top_p: 0.995 }, 'top_p'],
-      [{ temperature: 1, top_p: 0.99 }, 'temperature and top_p'],
-    ] as const)('rejects %j before dispatch', async (providerOptions, option) => {
-      const fetcher = fetchOk(model);
-      await expect(provider().chat(hi, { model, providerOptions })).rejects.toMatchObject({
-        name: 'UnsupportedModelOptionError',
-        model,
-        option,
-      });
-      expect(fetcher).not.toHaveBeenCalled();
+describe.each(guarded)('%s raw sampling matches the provider rule', (model) => {
+  it.each([
+    [{ top_p: 1 }, 'top_p'],
+    [{ top_p: 0.995 }, 'top_p'],
+    [{ temperature: 1, top_p: 0.99 }, 'temperature and top_p'],
+  ] as const)('rejects %j before dispatch', async (providerOptions, option) => {
+    const fetcher = fetchOk(model);
+    await expect(provider().chat(hi, { model, providerOptions })).rejects.toMatchObject({
+      name: 'UnsupportedModelOptionError',
+      model,
+      option,
     });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 
-    it.each([{ top_p: 0.99 }, { temperature: 1 }])('accepts %j', async (providerOptions) => {
-      const fetcher = fetchOk(model);
-      await provider().chat(hi, { model, providerOptions });
-      expect(sentBody(fetcher)).toMatchObject(providerOptions);
-    });
-  },
-);
+  it.each([{ top_p: 0.99 }, { temperature: 1 }])('accepts %j', async (providerOptions) => {
+    const fetcher = fetchOk(model);
+    await provider().chat(hi, { model, providerOptions });
+    expect(sentBody(fetcher)).toMatchObject(providerOptions);
+  });
+});

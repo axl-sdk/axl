@@ -2,19 +2,32 @@ import type { PricingTable, ProviderProfile, ReasoningEmit } from '../openai-com
 import { attachBuiltinTablePricingPolicy } from '../builtin-table-pricing.js';
 
 /**
- * Direct V4 Chat prices, sourced 2026-08-03 from
- * https://api-docs.deepseek.com/quick_start/pricing. The documented future
- * 2x peak multiplier has no effective date, so this remains a flat-current table.
+ * Off-peak prices, read 2026-12-26 from
+ * https://api-docs.deepseek.com/quick_start/pricing. `deepseek-v4-flash` is a
+ * legacy name: responses report `deepseek-flash`, which is what gets priced.
  */
 const DEEPSEEK_PRICING: PricingTable = {
-  'deepseek-v4-flash': [0.14e-6, 0.28e-6, 0.02],
-  'deepseek-v4-pro': [0.435e-6, 0.87e-6, 1 / 120],
+  'deepseek-flash': [0.15e-6, 0.6e-6, 0.02],
+  'deepseek-v4-flash': [0.15e-6, 0.6e-6, 0.02],
+  'deepseek-v4-pro': [0.66e-6, 1.98e-6, 1 / 30],
 };
+
+/**
+ * Peak hours cost double: 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday.
+ * Chinese public holidays are off-peak, but Axl has no calendar of them, so
+ * peak-hour calls on those days are reported at twice their price.
+ */
+function deepseekRateMultiplier(at: Date): number {
+  const day = at.getUTCDay();
+  const hour = at.getUTCHours();
+  const isPeak = day >= 1 && day <= 5 && ((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10));
+  return isPeak ? 2 : 1;
+}
 
 // Thinking models: the classic `deepseek-reasoner` (retires 2026-07-24) and the
 // V4 thinking families. They reason automatically and reject/ignore sampling
 // params; non-thinking `deepseek-chat` keeps them.
-const isReasoner = (model: string) => /reasoner|v4/i.test(model);
+const isReasoner = (model: string) => /reasoner|v4|deepseek-flash/i.test(model);
 
 /**
  * DeepSeek thinking models (`deepseek-reasoner`) reason automatically — there is
@@ -59,4 +72,5 @@ export const DEEPSEEK_PROFILE: ProviderProfile = {
 attachBuiltinTablePricingPolicy(DEEPSEEK_PROFILE, {
   canonicalBaseUrl: 'https://api.deepseek.com/v1',
   requireCacheSplit: true,
+  rateMultiplier: deepseekRateMultiplier,
 });

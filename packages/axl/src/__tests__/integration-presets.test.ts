@@ -15,6 +15,7 @@ import {
   SGLANG_PROFILE,
 } from '../providers/profiles/index.js';
 import type { ChatMessage, ChatOptions } from '../providers/types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // OpenAI-compatible PRESETS — live API integration smoke tests.
@@ -49,7 +50,7 @@ async function smoke(
 
 describe.skipIf(!process.env.OPENROUTER_API_KEY)('preset: OpenRouter', () => {
   const provider = () => new OpenAICompatibleProvider({ profile: OPENROUTER_PROFILE });
-  const model = 'openai/gpt-4o-mini'; // cheap, broadly available slug
+  const model = LIVE_MODELS.openrouter;
 
   it('accepts a chat call and reports provider cost (from-response pricing)', async () => {
     const res = await smoke(provider(), model);
@@ -196,14 +197,14 @@ describe.skipIf(!process.env.GROQ_API_KEY)('preset: Groq', () => {
 
   it('a non-gpt-oss model does NOT 400 when effort is set (we omit it there)', async () => {
     await expect(
-      smoke(provider(), 'llama-3.1-8b-instant', { effort: 'medium' }),
+      smoke(provider(), 'qwen/qwen3.8-27b', { effort: 'medium' }),
     ).resolves.toBeDefined();
   });
 
   it('does not 400 on messages[].name (we strip it)', async () => {
     await expect(
       provider().chat([{ role: 'user', content: 'ok', name: 'tester' }], {
-        model: 'llama-3.1-8b-instant',
+        model: 'qwen/qwen3.8-27b',
         ...tiny,
       }),
     ).resolves.toBeDefined();

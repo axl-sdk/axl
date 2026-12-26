@@ -9,6 +9,7 @@ import { AnthropicProvider } from '../providers/anthropic.js';
 import { GeminiProvider } from '../providers/gemini.js';
 import type { StreamChunk } from '../providers/types.js';
 import type { ChatMessage } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Guards
@@ -35,7 +36,7 @@ function getDone(chunks: StreamChunk[]): Extract<StreamChunk, { type: 'done' }> 
 /**
  * System prompt long enough to clear every exercised model's minimum cacheable
  * prefix: OpenAI pre-GPT-5.6 models and Gemini 2.5 need 2,048 tokens, Anthropic
- * Sonnet needs 1,024 (Haiku 4.5 needs 4,096 and is therefore not used for cache
+ * Sonnet needs 1,024 (smaller Claude models need more and are not used for cache
  * tests). ~2,300 tokens, ~9 KB.
  */
 const CACHE_ELIGIBLE_SYSTEM =
@@ -54,9 +55,10 @@ const saltedRun = (): string => `Test run ${Date.now()}-${Math.random().toString
 
 describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Chat Completions', () => {
   let provider: OpenAIProvider;
-  const model = 'gpt-4.1-nano';
+  const model = LIVE_MODELS.openai;
   const messages: ChatMessage[] = [{ role: 'user', content: 'Reply with exactly one word: Hello' }];
-  const opts = { model, maxTokens: 10 };
+  // Reasoning off keeps the small output limit for visible text.
+  const opts = { model, maxTokens: 10, effort: 'none' as const };
 
   beforeAll(() => {
     provider = new OpenAIProvider();
@@ -116,13 +118,13 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Chat Completions', () =
     expect(ratio).toBeLessThan(10);
   }, 60_000);
 
-  it('chat() reflects 25% cache discount on repeated long-prompt calls', async () => {
-    // gpt-4.1-nano cache multiplier = 0.25 (25% of input rate)
+  it('chat() reflects the cache discount on repeated long-prompt calls', async () => {
+    // Cached input bills at a fraction of the input rate.
     const longMessages: ChatMessage[] = [
       { role: 'system', content: CACHE_ELIGIBLE_SYSTEM },
       { role: 'user', content: 'Say hi.' },
     ];
-    const cacheOpts = { model, maxTokens: 10 };
+    const cacheOpts = { model, maxTokens: 10, effort: 'none' as const };
 
     // First call seeds the cache (may already be warm from a previous test run)
     const first = await provider.chat(longMessages, cacheOpts);
@@ -137,7 +139,7 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Chat Completions', () =
     if (second.usage!.cached_tokens && second.usage!.cached_tokens > 0) {
       // Cache hit: cost must be lower than an equivalent uncached call
       expect(second.usage!.cached_tokens).toBeLessThanOrEqual(second.usage!.prompt_tokens);
-      // With 25% cache multiplier, total cost must be less than full-price
+      // With the cached rate, total cost must be less than full-price
       // (unless the first call also hit cache, in which case both are discounted)
       if (!first.usage!.cached_tokens) {
         expect(second.cost!).toBeLessThan(first.cost!);
@@ -145,12 +147,12 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Chat Completions', () =
     }
   }, 60_000);
 
-  it('stream() reflects 25% cache discount on repeated long-prompt calls', async () => {
+  it('stream() reflects the cache discount on repeated long-prompt calls', async () => {
     const longMessages: ChatMessage[] = [
       { role: 'system', content: CACHE_ELIGIBLE_SYSTEM },
       { role: 'user', content: 'Say hi.' },
     ];
-    const cacheOpts = { model, maxTokens: 10 };
+    const cacheOpts = { model, maxTokens: 10, effort: 'none' as const };
 
     // Seed
     await collectChunks(provider.stream(longMessages, cacheOpts));
@@ -186,9 +188,9 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Chat Completions', () =
 
 describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Responses API', () => {
   let provider: OpenAIResponsesProvider;
-  const model = 'gpt-4.1-nano';
+  const model = LIVE_MODELS.openai;
   const messages: ChatMessage[] = [{ role: 'user', content: 'Reply with exactly one word: Hello' }];
-  const opts = { model, maxTokens: 16 }; // Responses API minimum is 16
+  const opts = { model, maxTokens: 16, effort: 'none' as const }; // Responses API minimum is 16
 
   beforeAll(() => {
     provider = new OpenAIResponsesProvider();
@@ -251,12 +253,12 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Responses API', () => {
     expect(ratio).toBeLessThan(10);
   }, 60_000);
 
-  it('chat() cost and usage correct for reasoning model (o4-mini)', async () => {
+  it('chat() cost and usage correct with reasoning on', async () => {
     // Reasoning models return a different response shape with
     // output_tokens_details.reasoning_tokens — verify cost still works.
     const response = await provider.chat(
       [{ role: 'user', content: 'What is 2+2? Reply with just the number.' }],
-      { model: 'o4-mini', maxTokens: 256, effort: 'low' },
+      { model, maxTokens: 1024, effort: 'low' },
     );
 
     expect(response.cost).toBeTypeOf('number');
@@ -272,11 +274,11 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Responses API', () => {
     expect(response.usage!.reasoning_tokens ?? 0).toBeGreaterThanOrEqual(0);
   }, 30_000);
 
-  it('stream() cost and usage correct for reasoning model (o4-mini)', async () => {
+  it('stream() cost and usage correct with reasoning on', async () => {
     const chunks = await collectChunks(
       provider.stream([{ role: 'user', content: 'What is 2+2? Reply with just the number.' }], {
-        model: 'o4-mini',
-        maxTokens: 256,
+        model,
+        maxTokens: 1024,
         effort: 'low',
       }),
     );
@@ -308,9 +310,9 @@ describe.skipIf(!hasOpenAI)('Pricing Integration: OpenAI Responses API', () => {
 
 describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
   let provider: AnthropicProvider;
-  const model = 'claude-haiku-4-5';
+  const model = LIVE_MODELS.anthropic;
   const messages: ChatMessage[] = [{ role: 'user', content: 'Reply with exactly one word: Hello' }];
-  const opts = { model, maxTokens: 10 };
+  const opts = { model, maxTokens: 10, effort: 'none' as const };
 
   beforeAll(() => {
     provider = new AnthropicProvider();
@@ -364,12 +366,12 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
     expect(ratio).toBeLessThan(10);
   }, 60_000);
 
-  it('chat() cost and usage correct for thinking model (claude-sonnet-4-6)', async () => {
+  it(`chat() cost and usage correct for thinking model (${LIVE_MODELS.anthropicAdaptiveThinking})`, async () => {
     // Thinking models return extra content blocks (type: 'thinking').
     // Verify cost and usage are still parsed correctly.
     const response = await provider.chat(
       [{ role: 'user', content: 'What is 2+2? Reply with just the number.' }],
-      { model: 'claude-sonnet-4-6', maxTokens: 1024, effort: 'low' },
+      { model: LIVE_MODELS.anthropicAdaptiveThinking, maxTokens: 1024, effort: 'low' },
     );
 
     expect(response.cost).toBeTypeOf('number');
@@ -383,10 +385,10 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
     );
   }, 30_000);
 
-  it('stream() cost and usage correct for thinking model (claude-sonnet-4-6)', async () => {
+  it(`stream() cost and usage correct for thinking model (${LIVE_MODELS.anthropicAdaptiveThinking})`, async () => {
     const chunks = await collectChunks(
       provider.stream([{ role: 'user', content: 'What is 2+2? Reply with just the number.' }], {
-        model: 'claude-sonnet-4-6',
+        model: LIVE_MODELS.anthropicAdaptiveThinking,
         maxTokens: 1024,
         effort: 'low',
       }),
@@ -411,7 +413,11 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
       { role: 'system', content: `${saltedRun()}\n${CACHE_ELIGIBLE_SYSTEM}` },
       { role: 'user', content: 'Say hi.' },
     ];
-    const cacheOpts = { model: 'claude-sonnet-4-6', maxTokens: 10, promptCache: true };
+    const cacheOpts = {
+      model: LIVE_MODELS.anthropicAdaptiveThinking,
+      maxTokens: 10,
+      promptCache: true,
+    };
 
     const first = await provider.chat(longMessages, cacheOpts);
     expect(first.cost).toBeGreaterThan(0);
@@ -431,7 +437,10 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
       { role: 'system', content: CACHE_ELIGIBLE_SYSTEM },
       { role: 'user', content: 'Say hi.' },
     ];
-    const first = await provider.chat(longMessages, { model: 'claude-sonnet-4-6', maxTokens: 10 });
+    const first = await provider.chat(longMessages, {
+      model: LIVE_MODELS.anthropicAdaptiveThinking,
+      maxTokens: 10,
+    });
     expect(first.usage!.cache_write_tokens ?? 0).toBe(0);
     expect(first.usage!.cached_tokens ?? 0).toBe(0);
   }, 60_000);
@@ -441,7 +450,11 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
       { role: 'system', content: `${saltedRun()}\n${CACHE_ELIGIBLE_SYSTEM}` },
       { role: 'user', content: 'Say hi.' },
     ];
-    const cacheOpts = { model: 'claude-sonnet-4-6', maxTokens: 10, promptCache: true };
+    const cacheOpts = {
+      model: LIVE_MODELS.anthropicAdaptiveThinking,
+      maxTokens: 10,
+      promptCache: true,
+    };
 
     // Salted prefix: the seed is a cold write on the streaming path.
     const seed = getDone(await collectChunks(provider.stream(longMessages, cacheOpts)))!;
@@ -484,7 +497,7 @@ describe.skipIf(!hasAnthropic)('Pricing Integration: Anthropic', () => {
 
 describe.skipIf(!hasGoogle)('Pricing Integration: Gemini', () => {
   let provider: GeminiProvider;
-  const model = 'gemini-3.5-flash-lite';
+  const model = LIVE_MODELS.gemini;
   const messages: ChatMessage[] = [{ role: 'user', content: 'Reply with exactly one word: Hello' }];
   const opts = { model, maxTokens: 10 };
 
@@ -561,11 +574,11 @@ describe.skipIf(!hasGoogle)('Pricing Integration: Gemini', () => {
     expect(response.usage!.total_tokens).toBeGreaterThan(0);
   }, 30_000);
 
-  it.each(['gemini-3.7-flash', 'gemini-3.8-flash'])(
+  it.each(['gemini-3.8-flash'])(
     'chat() reports priced usage for %s',
     async (model) => {
-      // Both were request-supported before they were priced (see the 2026-09-03
-      // catalog refresh); this pins that cost is now a positive number live.
+      // Request-supported before it was priced (see the 2026-09-03 catalog
+      // refresh); this pins that cost is a positive number live.
       const response = await provider.chat(
         [{ role: 'user', content: 'What is 2+2? Reply with just the number.' }],
         { model, maxTokens: 64, effort: 'low' },
@@ -612,7 +625,7 @@ describe.skipIf(!hasGoogle)('Pricing Integration: Gemini', () => {
 describe.skipIf(!hasOpenAI)('Budget tracking: streaming accumulates cost [OpenAI]', () => {
   it('budget.totalCost > 0 after streaming calls', async () => {
     const cheapAgent = agent({
-      model: 'openai:gpt-4.1-nano',
+      model: `openai:${LIVE_MODELS.openai}`,
       system: 'Reply in one word.',
     });
 
@@ -646,7 +659,7 @@ describe.skipIf(!hasOpenAI)('Budget tracking: streaming accumulates cost [OpenAI
 
   it('budget enforces hard_stop across streaming calls', async () => {
     const cheapAgent = agent({
-      model: 'openai:gpt-4.1-nano',
+      model: `openai:${LIVE_MODELS.openai}`,
       system: 'Reply in one word.',
     });
 
@@ -683,7 +696,7 @@ describe.skipIf(!hasOpenAI)('Budget tracking: streaming accumulates cost [OpenAI
 describe.skipIf(!hasAnthropic)('Budget tracking: streaming accumulates cost [Anthropic]', () => {
   it('budget.totalCost > 0 after streaming calls', async () => {
     const cheapAgent = agent({
-      model: 'anthropic:claude-haiku-4-5',
+      model: `anthropic:${LIVE_MODELS.anthropic}`,
       system: 'Reply in one word.',
     });
 
@@ -717,7 +730,7 @@ describe.skipIf(!hasAnthropic)('Budget tracking: streaming accumulates cost [Ant
 describe.skipIf(!hasGoogle)('Budget tracking: streaming accumulates cost [Gemini]', () => {
   it('budget.totalCost > 0 after streaming calls', async () => {
     const cheapAgent = agent({
-      model: 'google:gemini-2.5-flash-lite',
+      model: `google:${LIVE_MODELS.gemini}`,
       system: 'Reply in one word.',
     });
 

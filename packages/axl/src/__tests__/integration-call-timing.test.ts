@@ -17,6 +17,7 @@ import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { GeminiProvider } from '../providers/gemini.js';
 import type { Provider, StreamChunk, ChatMessage } from '../providers/types.js';
 import type { CallTiming } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 type Case = {
   name: string;
@@ -29,31 +30,32 @@ const cases: Case[] = [
   {
     name: 'openai',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: (rateLimit) => new OpenAIProvider({ apiKey: process.env.OPENAI_API_KEY!, rateLimit }),
   },
   {
     name: 'openai-responses',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: (rateLimit) =>
       new OpenAIResponsesProvider({ apiKey: process.env.OPENAI_API_KEY!, rateLimit }),
   },
   {
     name: 'anthropic',
     key: process.env.ANTHROPIC_API_KEY,
-    model: 'claude-haiku-4-5',
+    model: LIVE_MODELS.anthropic,
     make: (rateLimit) =>
       new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY!, rateLimit }),
   },
   {
     name: 'gemini',
     key: process.env.GOOGLE_API_KEY,
-    model: 'gemini-3.5-flash-lite',
+    model: LIVE_MODELS.gemini,
     make: (rateLimit) => new GeminiProvider({ apiKey: process.env.GOOGLE_API_KEY!, rateLimit }),
   },
 ];
 
+// Thinking off keeps the small output limits for visible text.
 const shortPrompt: ChatMessage[] = [{ role: 'user', content: 'Reply with the single word: pong' }];
 const longPrompt: ChatMessage[] = [
   {
@@ -88,7 +90,9 @@ async function drain(gen: AsyncGenerator<StreamChunk>): Promise<{
 for (const c of cases) {
   describe.skipIf(!c.key)(`CallTiming live — ${c.name}`, () => {
     it('L1: chat() reports single-attempt timing where headers wait for generation', async () => {
-      const res = await c.make().chat(shortPrompt, { model: c.model, maxTokens: 16 });
+      const res = await c
+        .make()
+        .chat(shortPrompt, { model: c.model, maxTokens: 16, effort: 'none' });
       expect(res.timing, 'chat() must return timing').toBeDefined();
       const t = res.timing!;
       console.log(`[timing:${c.name}] chat`, JSON.stringify(t));
@@ -105,7 +109,7 @@ for (const c of cases) {
 
     it('L2: stream() reports first-token time strictly inside headers..last-byte', async () => {
       const { text, done } = await drain(
-        c.make().stream(longPrompt, { model: c.model, maxTokens: 400 }),
+        c.make().stream(longPrompt, { model: c.model, maxTokens: 400, effort: 'none' }),
       );
       expect(text.length).toBeGreaterThan(200);
       expect(done?.timing, 'done chunk must carry timing').toBeDefined();
@@ -129,7 +133,9 @@ describe.skipIf(!governed.key)('CallTiming live — governed fan-out (L3)', () =
     const provider = governed.make({ maxConcurrent: 1 });
     const started = Date.now();
     const results = await Promise.all(
-      [0, 1, 2].map(() => provider.chat(shortPrompt, { model: governed.model, maxTokens: 16 })),
+      [0, 1, 2].map(() =>
+        provider.chat(shortPrompt, { model: governed.model, maxTokens: 16, effort: 'none' }),
+      ),
     );
     const wall = Date.now() - started;
     const timings = results.map((r) => r.timing!);

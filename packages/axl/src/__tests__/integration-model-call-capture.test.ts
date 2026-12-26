@@ -9,13 +9,14 @@ import { GeminiProvider } from '../providers/gemini.js';
 import { OpenAIProvider } from '../providers/openai.js';
 import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import type { Provider, StreamChunk } from '../providers/types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 const prompt = [{ role: 'user' as const, content: 'Reply with the single word: pong' }];
 const geminiKey = process.env.GOOGLE_API_KEY ?? process.env.GEMINI_API_KEY;
 
 async function streamDone(provider: Provider, model: string) {
   let done: Extract<StreamChunk, { type: 'done' }> | undefined;
-  for await (const chunk of provider.stream(prompt, { model, maxTokens: 32 })) {
+  for await (const chunk of provider.stream(prompt, { model, maxTokens: 32, effort: 'none' })) {
     if (chunk.type === 'done') done = chunk;
   }
   expect(done).toBeDefined();
@@ -31,20 +32,20 @@ for (const c of [
   {
     name: 'OpenAI Chat',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: () => new OpenAIProvider({ apiKey: process.env.OPENAI_API_KEY! }),
   },
   {
     name: 'OpenAI Responses',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: () => new OpenAIResponsesProvider({ apiKey: process.env.OPENAI_API_KEY! }),
   },
 ] satisfies Array<{ name: string; key?: string; model: string; make: () => Provider }>) {
   describe.skipIf(!c.key)(`model-call metadata live — ${c.name}`, () => {
     it('L1/L2: chat and stream report a normal finish and wire identity', async () => {
       const provider = c.make();
-      const chat = await provider.chat(prompt, { model: c.model, maxTokens: 32 });
+      const chat = await provider.chat(prompt, { model: c.model, maxTokens: 32, effort: 'none' });
       expect(chat.finishReason).toBe('stop');
       expect(chat.rawFinishReason).toMatch(/\S/);
       expectIdentity(chat);
@@ -62,7 +63,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('model-call metadata live — An
     const provider = new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY! });
     const response = await provider.chat(
       [{ role: 'user', content: 'Write a complete paragraph about rivers.' }],
-      { model: 'claude-haiku-4-5', maxTokens: 1 },
+      { model: LIVE_MODELS.anthropic, maxTokens: 1, effort: 'none' },
     );
     expect(response.finishReason).toBe('length');
     expect(response.rawFinishReason).toBe('max_tokens');
@@ -76,7 +77,7 @@ describe.skipIf(!geminiKey)('model-call metadata live — Gemini', () => {
     const response = await provider.chat(
       [{ role: 'user', content: 'Find the weather in Boston.' }],
       {
-        model: 'gemini-3.5-flash-lite',
+        model: LIVE_MODELS.gemini,
         maxTokens: 64,
         tools: [
           {

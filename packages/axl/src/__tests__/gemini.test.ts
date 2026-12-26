@@ -999,12 +999,17 @@ describe('GeminiProvider', () => {
       expect(response.cost).toBeCloseTo(0.000055, 8);
     });
 
-    it('leaves thinking-only MAX_TOKENS usage unpriced when candidate count is omitted', async () => {
+    // Google sends `content: {}` or an empty part when thinking used the whole limit.
+    it.each([
+      ['no parts', {}],
+      ['empty parts', { parts: [] }],
+      ['an empty text part', { parts: [{ text: '' }] }],
+    ])('counts and prices thinking when the answer is empty (%s)', async (_, content) => {
       mockFetch({
         json: () =>
           Promise.resolve({
             modelVersion: 'gemini-3.6-flash',
-            candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }],
+            candidates: [{ finishReason: 'MAX_TOKENS', content }],
             usageMetadata: {
               promptTokenCount: 3,
               thoughtsTokenCount: 60,
@@ -1014,6 +1019,22 @@ describe('GeminiProvider', () => {
           }),
       });
 
+      const response = await new GeminiProvider().chat([{ role: 'user', content: 'Hello' }], {
+        model: 'gemini-3.6-flash',
+      });
+      expect(response.usage).toMatchObject({ completion_tokens: 0, reasoning_tokens: 60 });
+      expect(response.cost).toBeGreaterThan(0);
+    });
+
+    it('drops usage whose total does not account for a missing answer count', async () => {
+      mockFetch({
+        json: () =>
+          Promise.resolve({
+            modelVersion: 'gemini-3.6-flash',
+            candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }],
+            usageMetadata: { promptTokenCount: 3, thoughtsTokenCount: 60, totalTokenCount: 70 },
+          }),
+      });
       const response = await new GeminiProvider().chat([{ role: 'user', content: 'Hello' }], {
         model: 'gemini-3.6-flash',
       });
@@ -1339,7 +1360,7 @@ describe('GeminiProvider', () => {
       },
     );
 
-    it('leaves gemini-3-flash-preview unpriced rather than billing an unverifiable rate', async () => {
+    it('prices gemini-3-flash-preview at its published rate', async () => {
       mockFetch({
         json: () =>
           Promise.resolve({
@@ -1356,8 +1377,7 @@ describe('GeminiProvider', () => {
         model: 'gemini-3-flash-preview',
       });
 
-      // Still a supported model -- usage is reported, cost is unknown.
-      expect(response.cost).toBeUndefined();
+      expect(response.cost).toBeCloseTo(100 * 0.5e-6 + 10 * 3e-6, 12);
       expect(response.usage).toMatchObject({
         prompt_tokens: 100,
         completion_tokens: 10,
@@ -2845,7 +2865,7 @@ describe('GeminiProvider', () => {
       expect(done.cost).toBeCloseTo(0.0001875, 8);
     });
 
-    it('leaves streamed usage unpriced when candidate count is omitted', async () => {
+    it('counts and prices streamed thinking when Google omits the empty answer count', async () => {
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -2878,8 +2898,8 @@ describe('GeminiProvider', () => {
       })) {
         chunks.push(chunk);
       }
-      expect(chunks.at(-1).usage).toBeUndefined();
-      expect(chunks.at(-1).cost).toBeUndefined();
+      expect(chunks.at(-1).usage).toMatchObject({ completion_tokens: 0, reasoning_tokens: 60 });
+      expect(chunks.at(-1).cost).toBeGreaterThan(0);
     });
 
     it('never recovers stream pricing after conflicting tier evidence', async () => {
@@ -3977,7 +3997,65 @@ describe('GeminiProvider', () => {
       },
     );
 
-    it.each(['failed', 'cancelled', 'incomplete', 'in_progress'])(
+    describe('a cut-off Interactions answer', () => {
+      // Shape captured live from gemini-helium on 2026-12-26.
+      const interaction = {
+        status: 'incomplete',
+        model: 'gemini-helium',
+        service_tier: 'standard',
+        usage: {
+          total_tokens: 1845,
+          total_input_tokens: 1145,
+          input_tokens_by_modality: [
+            { modality: 'text', tokens: 56 },
+            { modality: 'image', tokens: 1089 },
+          ],
+          total_cached_tokens: 0,
+          total_output_tokens: 277,
+          output_tokens_by_modality: [{ modality: 'text', tokens: 277 }],
+          total_tool_use_tokens: 0,
+          total_thought_tokens: 423,
+        },
+      };
+      const message = [{ role: 'user' as const, content: [geminiFileImage()] }];
+      const cutOff = {
+        finishReason: 'length',
+        rawFinishReason: 'incomplete',
+        usage: { prompt_tokens: 1145, completion_tokens: 277, reasoning_tokens: 423 },
+      };
+
+      it('returns the text with its usage and cost', async () => {
+        mockFetch({
+          json: () =>
+            Promise.resolve({
+              ...interaction,
+              steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Coral is' }] }],
+            }),
+        });
+        const response = await new GeminiProvider().chat(message, { model: 'gemini-helium' });
+        expect(response).toMatchObject({ content: 'Coral is', ...cutOff });
+        expect(response.cost).toBeGreaterThan(0);
+      });
+
+      it('returns an empty answer when thinking used the whole limit', async () => {
+        mockFetch({ json: () => Promise.resolve(interaction) });
+        await expect(
+          new GeminiProvider().chat(message, { model: 'gemini-helium' }),
+        ).resolves.toMatchObject({ content: '', ...cutOff });
+      });
+
+      it('finishes the stream', async () => {
+        const event = { event_type: 'interaction.completed', interaction };
+        mockFetch({ body: new Response(`data: ${JSON.stringify(event)}\n\n`).body });
+        const chunks: any[] = [];
+        for await (const chunk of new GeminiProvider().stream(message, { model: 'gemini-helium' }))
+          chunks.push(chunk);
+        expect(chunks.at(-1)).toMatchObject({ type: 'done', ...cutOff });
+        expect(chunks.at(-1).cost).toBeGreaterThan(0);
+      });
+    });
+
+    it.each(['failed', 'cancelled', 'in_progress'])(
       'rejects non-success Interactions unary status %s without echoing response body',
       async (status) => {
         mockFetch({ json: () => Promise.resolve({ status, steps: [], secret: 'do not echo' }) });
@@ -4000,7 +4078,7 @@ describe('GeminiProvider', () => {
       },
     );
 
-    it.each(['failed', 'cancelled', 'incomplete', 'in_progress'])(
+    it.each(['failed', 'cancelled', 'in_progress'])(
       'rejects non-success Interactions stream status %s',
       async (status) => {
         const encoder = new TextEncoder();

@@ -6,12 +6,16 @@ type BuiltinTablePricingPolicy = {
   requireCacheSplit?: boolean;
   functionToolsOnly?: boolean;
   chargedRequestModifiers?: readonly string[];
+  /** Factor on the table's rates for a vendor that charges by time of day. */
+  rateMultiplier?: (at: Date) => number;
 };
 
 type PricingContext = {
   baseUrl: string;
   request?: Record<string, unknown>;
   response?: {
+    /** When the provider accepted the request, in Unix seconds. */
+    created?: unknown;
     service_tier?: unknown;
     serviceTier?: unknown;
     usage?: {
@@ -88,4 +92,21 @@ export function isBuiltinTablePricingEligible(
   // response to resolve to one of the source-documented billable tiers.
   if (effectiveTier === undefined) return true;
   return typeof effectiveTier === 'string' && policy.supportedServiceTiers.includes(effectiveTier);
+}
+
+/**
+ * Time-of-day factor for a registered built-in table, else 1. A call that spans
+ * a rate change gets the higher factor, so its cost is never understated.
+ */
+export function builtinTableRateMultiplier(
+  profile: ProviderProfile,
+  context: PricingContext,
+): number {
+  const policy = profile.pricing.kind === 'table' ? policies.get(profile.pricing.table) : undefined;
+  if (!policy?.rateMultiplier) return 1;
+  const created = context.response?.created;
+  const now = policy.rateMultiplier(new Date());
+  return typeof created === 'number' && Number.isFinite(created)
+    ? Math.max(now, policy.rateMultiplier(new Date(created * 1000)))
+    : now;
 }

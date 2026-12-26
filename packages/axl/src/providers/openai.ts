@@ -9,6 +9,7 @@ import type { RateLimitConfig } from './rate-limiter.js';
 import { OPENAI_DEFAULT_BASE_URL } from './default-endpoints.js';
 import {
   OpenAICompatibleProvider,
+  reportedTokenCount,
   type ProviderProfile,
   type PricingTable,
   type ReasoningEmit,
@@ -46,7 +47,10 @@ export const OPENAI_PRICING: PricingTable = {
 type OpenAIRates = {
   input: number;
   cachedInput?: number;
+  /** Cache writes with the default 30-minute lifetime. */
   cacheWrite?: number;
+  /** Cache writes with the 12-hour lifetime a caller can opt into on Responses. */
+  cacheWrite12h?: number;
   output: number;
 };
 
@@ -80,83 +84,60 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
   input: short.input * 2,
   cachedInput: short.cachedInput === undefined ? undefined : short.cachedInput * 2,
   cacheWrite: short.cacheWrite === undefined ? undefined : short.cacheWrite * 2,
+  cacheWrite12h: short.cacheWrite12h === undefined ? undefined : short.cacheWrite12h * 2,
   output: short.output * 1.5,
 });
+
+/**
+ * Rates for GPT-5.6 and later, in USD per million tokens. OpenAI publishes the
+ * same multipliers for all of them: cache writes cost 1.25x input for 30 minutes
+ * and 2.5x for 12 hours, and long prompts cost 2x input and 1.5x output. Write a
+ * row out in full if a model ever departs from that.
+ */
+function cacheWriteEra(
+  input: number,
+  cachedInput: number,
+  output: number,
+): Pick<DirectOpenAIModel, 'short' | 'long' | 'contextBoundary'> {
+  const short = {
+    input: input / M,
+    cachedInput: cachedInput / M,
+    cacheWrite: (input * 1.25) / M,
+    cacheWrite12h: (input * 2.5) / M,
+    output: output / M,
+  };
+  return { short, long: withLongContext(short), contextBoundary: LONG_CONTEXT_BOUNDARY };
+}
 
 /**
  * Direct OpenAI Standard text pricing, per token. Reviewed 2026-09-03 against
  * https://developers.openai.com/api/docs/pricing. Promotional rates are recorded
  * at their current value, never as a forward-dated transition: an announced
  * revert can be cancelled, and a clock-gated table then silently misprices from
- * the date it predicted. GPT-5.6 Sol's promotion is announced as running at
- * least through 2026-11-21; re-verify then instead of encoding the change here.
+ * the date it predicted.
  * This is deliberately private:
  * the public tuple API cannot faithfully express cache writes or context tiers.
  * Every catalog id is explicit; arbitrary siblings and unlisted snapshots
  * never inherit an alias price.
  */
 const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
-  {
-    aliases: ['gpt-6-astra'],
-    short: { input: 10 / M, cachedInput: 1 / M, cacheWrite: 12.5 / M, output: 50 / M },
-    long: { input: 20 / M, cachedInput: 2 / M, cacheWrite: 25 / M, output: 75 / M },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6.1-sol'],
-    // Rechecked 2026-10-15 against https://developers.openai.com/api/docs/pricing.
-    short: { input: 2 / M, cachedInput: 0.1 / M, cacheWrite: 2.5 / M, output: 10 / M },
-    long: { input: 4 / M, cachedInput: 0.2 / M, cacheWrite: 5 / M, output: 15 / M },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6-sol'],
-    short: { input: 2 / M, cachedInput: 0.2 / M, cacheWrite: 2.5 / M, output: 10 / M },
-    long: { input: 4 / M, cachedInput: 0.4 / M, cacheWrite: 5 / M, output: 15 / M },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6-luna'],
-    short: { input: 0.1 / M, cachedInput: 0.01 / M, cacheWrite: 0.125 / M, output: 0.5 / M },
-    long: { input: 0.2 / M, cachedInput: 0.02 / M, cacheWrite: 0.25 / M, output: 0.75 / M },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
+  // The 6.1 Terra, 6.2, 6.3 and 5.6 Sol rows were read on 2026-12-24.
+  { aliases: ['gpt-6.3-astra'], ...cacheWriteEra(8, 0.4, 40) },
+  { aliases: ['gpt-6.2-astra'], ...cacheWriteEra(8, 0.4, 40) },
+  { aliases: ['gpt-6.2-sol'], ...cacheWriteEra(2, 0.1, 10) },
+  { aliases: ['gpt-6.1-terra'], ...cacheWriteEra(1, 0.05, 5) },
+  { aliases: ['gpt-6-astra'], ...cacheWriteEra(10, 1, 50) },
+  // Rechecked 2026-10-15.
+  { aliases: ['gpt-6.1-sol'], ...cacheWriteEra(2, 0.1, 10) },
+  { aliases: ['gpt-6-sol'], ...cacheWriteEra(2, 0.2, 10) },
+  { aliases: ['gpt-6-luna'], ...cacheWriteEra(0.1, 0.01, 0.5) },
   {
     aliases: ['gpt-5.6', 'gpt-5.6-sol'],
     snapshotBase: 'gpt-5.6-sol',
-    short: { input: 4 / M, cachedInput: 0.4 / M, cacheWrite: 5 / M, output: 20 / M },
-    long: withLongContext({
-      input: 4 / M,
-      cachedInput: 0.4 / M,
-      cacheWrite: 5 / M,
-      output: 20 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
+    ...cacheWriteEra(5, 0.5, 30),
   },
-  {
-    aliases: ['gpt-5.6-terra'],
-    snapshotBase: 'gpt-5.6-terra',
-    short: { input: 2 / M, cachedInput: 0.2 / M, cacheWrite: 2.5 / M, output: 12 / M },
-    long: withLongContext({
-      input: 2 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 2.5 / M,
-      output: 12 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-5.6-luna'],
-    snapshotBase: 'gpt-5.6-luna',
-    short: { input: 0.2 / M, cachedInput: 0.02 / M, cacheWrite: 0.25 / M, output: 1.2 / M },
-    long: withLongContext({
-      input: 0.2 / M,
-      cachedInput: 0.02 / M,
-      cacheWrite: 0.25 / M,
-      output: 1.2 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
+  { aliases: ['gpt-5.6-terra'], snapshotBase: 'gpt-5.6-terra', ...cacheWriteEra(2, 0.2, 12) },
+  { aliases: ['gpt-5.6-luna'], snapshotBase: 'gpt-5.6-luna', ...cacheWriteEra(0.2, 0.02, 1.2) },
   // Audio-capable models. Audio rates reviewed 2026-09-08 against
   // https://developers.openai.com/api/docs/pricing (no version stamp on the
   // page): `gpt-audio-1.5` and `gpt-audio` both list Text $2.50 in / $10.00
@@ -518,14 +499,37 @@ export type DirectOpenAIPricingContext = {
   baseUrl?: string;
   request?: Record<string, unknown>;
   response?: { service_tier?: unknown; serviceTier?: unknown };
+  /**
+   * The response's `cache_write_tokens_details`, unvalidated. It lives here and
+   * not on the public usage type because only pricing needs it.
+   */
+  cacheWriteDetails?: unknown;
 };
+
+/**
+ * How many of `total` cache-write tokens have the 12-hour lifetime, from the
+ * response's own breakdown. Without a breakdown, every write is priced at the
+ * default lifetime. `undefined` means the breakdown is malformed or doesn't add
+ * up to `total`, so the call can't be priced.
+ */
+function twelveHourCacheWrites(
+  details: DirectOpenAIPricingContext['cacheWriteDetails'],
+  total: number,
+): number | undefined {
+  if (details === undefined || details === null) return 0;
+  const { ttl_30m_tokens, ttl_12h_tokens } = details as Record<string, unknown>;
+  const short = reportedTokenCount(ttl_30m_tokens ?? 0);
+  const long = reportedTokenCount(ttl_12h_tokens ?? 0);
+  return short !== undefined && long !== undefined && short + long === total ? long : undefined;
+}
 
 /**
  * Internal native OpenAI estimator; undefined means deliberately unpriced.
  *
  * Audio-aware. The prompt splits into four disjoint buckets —
  * `cached + cacheWrite + audio + ordinary = prompt_tokens` — and the completion
- * splits into audio and text. Every bucket needs a published rate for the call
+ * splits into audio and text. Cache writes split again by lifetime when the
+ * response reports it. Every bucket needs a published rate for the call
  * to price at all: a missing rate, a missing count on an audio-bearing request,
  * or an arithmetic contradiction yields `undefined`, never a partial number and
  * never `0`.
@@ -585,6 +589,8 @@ export function estimateDirectOpenAICost(
   // if the two never overlap, so any co-occurrence is unpriced until a live
   // probe settles it (plan §9 L1 / V2), matching the long-context branch.
   if (audioInput > 0 && cached + cacheWrite > 0) return undefined;
+  const cacheWrite12h = twelveHourCacheWrites(context?.cacheWriteDetails, cacheWrite);
+  if (cacheWrite12h === undefined) return undefined;
   const crossesLongContext =
     entry.long !== undefined &&
     entry.contextBoundary !== undefined &&
@@ -596,7 +602,8 @@ export function estimateDirectOpenAICost(
   const rates = crossesLongContext ? entry.long! : entry.short;
   if (
     (cached > 0 && rates.cachedInput === undefined) ||
-    (cacheWrite > 0 && rates.cacheWrite === undefined)
+    (cacheWrite > cacheWrite12h && rates.cacheWrite === undefined) ||
+    (cacheWrite12h > 0 && rates.cacheWrite12h === undefined)
   ) {
     return undefined;
   }
@@ -605,7 +612,8 @@ export function estimateDirectOpenAICost(
   return (
     ordinary * rates.input +
     cached * (rates.cachedInput ?? 0) +
-    cacheWrite * (rates.cacheWrite ?? 0) +
+    (cacheWrite - cacheWrite12h) * (rates.cacheWrite ?? 0) +
+    cacheWrite12h * (rates.cacheWrite12h ?? 0) +
     audioInput * (entry.audio?.input ?? 0) +
     textOutput * rates.output +
     audioOutput * (entry.audio?.output ?? 0)
@@ -686,6 +694,12 @@ export type OpenAIModelDescriptor = {
   readonly sampling: Readonly<Record<OpenAIEndpoint, OpenAISamplingRestriction>>;
   readonly chatTools: OpenAIChatToolPolicy;
   /**
+   * Where a Responses request carries the system prompt. GPT-6.2 and later read
+   * `instructions` after `input` and never cache it, so their prompt goes at the
+   * start of `input` as a `developer` message instead.
+   */
+  readonly systemPlacement: 'instructions' | 'input';
+  /**
    * Axl validates the final merged request (after `providerOptions`) against
    * this descriptor and rejects forbidden combinations before dispatch.
    */
@@ -713,12 +727,17 @@ function bothEndpoints<T>(value: T): Readonly<Record<OpenAIEndpoint, T>> {
   return { chat: value, responses: value };
 }
 
+/** Levels of the GPT-6 models that can't turn reasoning off. */
+const ALWAYS_REASONING_CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+const ALWAYS_REASONING_EFFORTS = [...ALWAYS_REASONING_CHAT_EFFORTS, 'max'] as const;
+
 /** GPT-6 exact-model effort and tool policy for both endpoints. */
 function gpt6(
   id: string,
   responsesEfforts: readonly ReasoningEffort[],
   chatTools: OpenAIChatToolPolicy,
   chatEfforts: readonly ReasoningEffort[] = responsesEfforts,
+  systemPlacement: OpenAIModelDescriptor['systemPlacement'] = 'instructions',
 ): OpenAIModelDescriptor {
   return {
     id,
@@ -731,6 +750,7 @@ function gpt6(
     // `providerOptions` sampling field is rejected by the final-body check.
     sampling: bothEndpoints<OpenAISamplingRestriction>('unless-effort-none'),
     chatTools,
+    systemPlacement,
     validatesFinalBody: true,
     strictUsageTotals: true,
   };
@@ -747,6 +767,7 @@ function gpt56(id: string): OpenAIModelDescriptor {
     // Responses rejects temperature even at the provider-default effort.
     sampling: { chat: 'when-effort-sent', responses: 'always' },
     chatTools: 'allowed',
+    systemPlacement: 'instructions',
     validatesFinalBody: false,
     strictUsageTotals: false,
   };
@@ -754,14 +775,17 @@ function gpt56(id: string): OpenAIModelDescriptor {
 
 const OPENAI_EXACT_MODELS: ReadonlyMap<string, OpenAIModelDescriptor> = new Map(
   [
-    gpt6('gpt-6-astra', ['low', 'medium', 'high', 'xhigh', 'max'], 'never'),
-    // Live Chat Completions rejects max; Responses accepts it (2026-10-15).
-    gpt6('gpt-6.1-sol', ['low', 'medium', 'high', 'xhigh', 'max'], 'never', [
-      'low',
-      'medium',
-      'high',
-      'xhigh',
+    gpt6('gpt-6-astra', ALWAYS_REASONING_EFFORTS, 'never'),
+    // From 6.1 on, live Chat Completions rejects max and Responses accepts it
+    // (Sol 2026-10-15; Terra, 6.2 and 6.3 2026-12-24).
+    gpt6('gpt-6.1-sol', ALWAYS_REASONING_EFFORTS, 'never', ALWAYS_REASONING_CHAT_EFFORTS),
+    gpt6('gpt-6.1-terra', ['none', ...ALWAYS_REASONING_EFFORTS], 'effort-none-only', [
+      'none',
+      ...ALWAYS_REASONING_CHAT_EFFORTS,
     ]),
+    ...['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'].map((id) =>
+      gpt6(id, ALWAYS_REASONING_EFFORTS, 'never', ALWAYS_REASONING_CHAT_EFFORTS, 'input'),
+    ),
     gpt6('gpt-6-sol', ['none', 'low', 'medium', 'high', 'xhigh', 'max'], 'effort-none-only'),
     gpt6('gpt-6-luna', ['none', 'low', 'medium', 'high', 'xhigh', 'max'], 'effort-none-only'),
     gpt56('gpt-5.6'),
@@ -779,6 +803,7 @@ const O_SERIES_DESCRIPTOR: OpenAIModelDescriptor = {
   defaultEffort: 'medium',
   sampling: bothEndpoints('always'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -791,6 +816,7 @@ const GPT_5_PRO_DESCRIPTOR: OpenAIModelDescriptor = {
   defaultEffort: 'high',
   sampling: bothEndpoints('when-effort-sent'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -803,6 +829,7 @@ const DEFAULT_DESCRIPTOR: OpenAIModelDescriptor = {
   efforts: bothEndpoints(BASE_EFFORTS),
   sampling: bothEndpoints('never'),
   chatTools: 'allowed',
+  systemPlacement: 'instructions',
   validatesFinalBody: false,
   strictUsageTotals: false,
 };
@@ -828,6 +855,7 @@ function gpt5FamilyDescriptor(model: string): OpenAIModelDescriptor {
     ...(none ? {} : { defaultEffort: 'medium' as const }),
     sampling: bothEndpoints('when-effort-sent'),
     chatTools: 'allowed',
+    systemPlacement: 'instructions',
     validatesFinalBody: false,
     strictUsageTotals: false,
   };
@@ -849,6 +877,18 @@ export function resolveOpenAIModelDescriptor(model: string): OpenAIModelDescript
   if (exact) return exact;
   const family = OPENAI_FAMILY_FALLBACKS.find((entry) => entry.match.test(model));
   return family ? family.describe(model) : DEFAULT_DESCRIPTOR;
+}
+
+/**
+ * Whether Axl knows this model, as opposed to passing an unfamiliar ID through
+ * on the default descriptor. A known model without reasoning, such as `gpt-4o`,
+ * has no descriptor of its own but is in the price catalog.
+ */
+function recognizesOpenAIModel(model: string): boolean {
+  return (
+    resolveOpenAIModelDescriptor(model) !== DEFAULT_DESCRIPTOR ||
+    directOpenAIModel(model) !== undefined
+  );
 }
 
 /** Nearest level `endpoint` accepts for `effort` on this descriptor. */
@@ -1043,8 +1083,9 @@ export function validateOpenAIFinalRequestBody(
  * pre-5.1 models, `'xhigh'`→`'high'` below gpt-5.2, gpt-5-pro's `'high'`-only
  * floor) shows up as a difference, so no clamp list is duplicated here.
  *
- * An explicit `thinkingBudget` is documented to override `effort`, and a model
- * without reasoning support ignores the knob entirely — neither is reported.
+ * An explicit `thinkingBudget` is documented to override `effort`, and a known
+ * model without reasoning support has no effort to set — neither is reported. An
+ * unrecognized model is: it may reason, and Axl sent it nothing.
  */
 export function resolveOpenAIEffortResolution(
   options: Pick<
@@ -1060,6 +1101,16 @@ export function resolveOpenAIEffortResolution(
     typeof options.providerOptions?.model === 'string'
       ? options.providerOptions.model
       : options.model;
+  if (!recognizesOpenAIModel(model)) {
+    return {
+      requested: resolved.effort,
+      effective: 'unset',
+      clamped: true,
+      cause:
+        `Axl does not recognize the OpenAI model ${model}, so effort ` +
+        `'${resolved.effort}' was not sent and had no effect`,
+    };
+  }
   const effective = resolveWireEffort(model, resolved);
   if (effective === undefined || effective === resolved.effort) return undefined;
   return {
@@ -1132,7 +1183,7 @@ export class OpenAIProvider extends OpenAICompatibleProvider {
   }
 
   /** Report a clamped `effort` — Chat caps `'max'` at `'xhigh'` on GPT-5.6 and
-   *  GPT-6.1 Sol, and maps `'none'` to the model's supported floor. */
+   *  on GPT-6.1 and later, and maps `'none'` to the model's supported floor. */
   effortResolution(
     options: Pick<
       ChatOptions,

@@ -334,7 +334,7 @@ import { agent } from '@axlsdk/axl';
 
 const listener = agent({
   name: 'sound-analyst',
-  model: 'openrouter:google/gemini-2.5-flash',
+  model: 'openrouter:google/gemini-3.5-flash-lite',
   system: 'Describe what you hear. Do not transcribe.',
 });
 
@@ -417,11 +417,11 @@ pricing status, and opaque provider metadata. `timestamps` is `'segment' |
 | Provider URI | Supported model | Sources | Native options / accounting |
 | --- | --- | --- | --- |
 | `openai-transcription:` | `gpt-transcribe` | Bytes, base64 | `language`; `providerOptions: { prompt?, temperature? }`. Axl sends multipart `/audio/transcriptions`; no provider-file or timestamps/diarization capability is claimed. Usage is only reported when OpenAI returns it. |
-| `gemini-transcription:` | `gemini-3.5-transcribe` | Bytes, base64, `provider-file` scoped to `gemini-transcription` | `language`, word timestamps, diarization with word timestamps; `providerOptions: { mode?: 'verbatim' | 'smart', customVocabulary?: string[] }`. The default is `verbatim`; `customVocabulary` accepts at most 1,000 entries but cannot be combined with timestamps. Smart mode cannot request timestamps or diarization. A provider-file requires its explicit audio `mediaType`. Bytes/base64 use temporary Files upload, readiness polling when needed, stateless Interactions (`store: false`), then best-effort deletion. |
+| `gemini-transcription:` | `gemini-transcribe-1`, `gemini-3.5-transcribe` | Bytes, base64, `provider-file` scoped to `gemini-transcription` | `language`, word timestamps, diarization with word timestamps; `providerOptions: { mode?: 'verbatim' | 'smart', customVocabulary?: string[] }`. The default is `verbatim`; `customVocabulary` accepts at most 1,000 entries but cannot be combined with timestamps. Smart mode cannot request timestamps or diarization. A provider-file requires its explicit audio `mediaType`. Bytes/base64 use temporary Files upload, readiness polling when needed, stateless Interactions (`store: false`), then best-effort deletion. |
 | `openrouter-transcription:` | Any nonblank `<vendor/model>` slug | Bytes, base64 | `language`; `providerOptions: { temperature?, provider? }`. Axl sends JSON to OpenRouter's dedicated STT endpoint without a catalog lookup; selected endpoint/model compatibility is authoritative. An upstream failure is wrapped as safe `TranscriptionOperationError`; response `seconds`, token counts, and `cost` are authoritative when present; missing price is surfaced as unpriced rather than zero. |
 
 **Known gap: built-in transcription is unpriced.** `gpt-transcribe` and
-`gemini-3.5-transcribe` return usage — audio seconds from OpenAI, input tokens from Gemini —
+both Gemini transcription models return usage — audio seconds from OpenAI, input tokens from Gemini —
 but no price (observed live 2026-09-17). Each call is still one `transcription` operation in
 [`Accounting`](./api-reference.md#accounting), carrying that usage, but it settles as
 `unknown` with reason `unpriced_model`, and `knownCost` is a lower bound. Because unpriced
@@ -497,7 +497,7 @@ IMAGE_MODEL=openai-responses:gpt-5.6 npm run image-lighthouse
 IMAGE_MODEL=anthropic:claude-haiku-5-5 npm run image-lighthouse
 IMAGE_MODEL=google:gemini-3.8-flash npm run image-lighthouse
 # Representative OpenRouter transport certification path (not an allowlist):
-IMAGE_MODEL=openrouter:openai/gpt-4o-mini npm run image-lighthouse
+IMAGE_MODEL=openrouter:openai/gpt-6-luna npm run image-lighthouse
 ```
 
 Set the matching `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, or

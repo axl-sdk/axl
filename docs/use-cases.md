@@ -25,7 +25,7 @@ const refundOrder = tool({
 });
 
 const SupportBot = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You are a helpful customer support agent. Be concise.',
   tools: [getOrder, refundOrder],
   timeout: '30s',
@@ -109,7 +109,7 @@ const UserProfile = z.object({
 });
 
 const Extractor = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'Extract structured user profile data from the given text.',
 });
 
@@ -317,7 +317,7 @@ const ReviewScore = z.object({
 });
 
 const Reviewer = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'Review the document and provide a score from 1-10 with reasoning.',
 });
 
@@ -364,9 +364,9 @@ const PeerReview = workflow({
 Use different models as reviewers to reduce correlated errors:
 
 ```typescript
-const ReviewerGPT = agent({ model: 'openai-responses:gpt-6-sol', system: 'Review the document...' });
-const ReviewerClaude = agent({ model: 'anthropic:claude-sonnet-5-5', system: 'Review the document...' });
-const ReviewerGemini = agent({ model: 'google:gemini-3.8-flash', system: 'Review the document...' });
+const ReviewerGPT = agent({ model: 'openai-responses:gpt-6.2-sol', system: 'Review the document...' });
+const ReviewerClaude = agent({ model: 'anthropic:claude-sonnet-5-6', system: 'Review the document...' });
+const ReviewerGemini = agent({ model: 'google:gemini-helium', system: 'Review the document...' });
 
 const reviewers = [ReviewerGPT, ReviewerClaude, ReviewerGemini];
 
@@ -464,7 +464,7 @@ Deep research task that could consume unlimited tokens, capped at a fixed cost. 
 
 ```typescript
 const Researcher = agent({
-  model: 'openai-responses:gpt-6-astra',
+  model: 'openai-responses:gpt-6.3-astra',
   system: 'Research the given topic thoroughly.',
   tools: [webSearch, readUrl],
   maxTurns: 20,
@@ -495,7 +495,7 @@ A customer chats back and forth with a support agent. Axl maintains conversation
 
 ```typescript
 const SupportBot = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You are a helpful support agent. Be concise and friendly.',
   tools: [getOrder, getCustomer, refundOrder],
   maxTurns: 10,
@@ -610,7 +610,7 @@ Try multiple models in parallel, take the first valid response:
 
 ```typescript
 const FastModel = agent({ model: 'openai-responses:gpt-6-luna', system: 'Answer the question concisely.' });
-const SmartModel = agent({ model: 'anthropic:claude-sonnet-5-5', system: 'Answer the question concisely.' });
+const SmartModel = agent({ model: 'anthropic:claude-sonnet-5-6', system: 'Answer the question concisely.' });
 
 const QuickAnswer = workflow({
   name: 'QuickAnswer',
@@ -630,13 +630,13 @@ A triage agent routes to specialist agents. Each specialist has its own scoped t
 
 ```typescript
 const BillingBot = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You handle billing and payment questions.',
   tools: [getInvoice, processPayment, applyCredit],
 });
 
 const ShippingBot = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You handle shipping and delivery questions.',
   tools: [trackPackage, updateAddress, scheduleRedelivery],
 });
@@ -688,7 +688,7 @@ A coding assistant that uses tools from external MCP servers alongside local too
 
 ```typescript
 const DevAssistant = agent({
-  model: 'anthropic:claude-sonnet-5-5',
+  model: 'anthropic:claude-sonnet-5-6',
   system: 'You are a senior developer assistant.',
   mcp: ['github', 'linear'],
   tools: [readFile, writeFile, runTests],
@@ -759,7 +759,7 @@ import { dataset, scorer, llmScorer, defineEval } from '@axlsdk/eval';
 
 // The workflow under evaluation — this is what we're iterating on
 const FitnessCoach = agent({
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You are a certified personal trainer. Generate a workout plan for the given profile.',
 });
 
@@ -808,7 +808,7 @@ const structuralValidity = scorer({
 // LLM-as-judge scorer
 const planQuality = llmScorer({
   name: 'plan-quality',
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'You are an expert fitness coach evaluating workout plans. Rate on a 0-1 scale.',
   schema: z.object({ score: z.number().min(0).max(1), reasoning: z.string() }),
   effort: 'high',  // reasoning-capable judges score more consistently with effort enabled
@@ -828,7 +828,7 @@ export default defineEval({
 > ```typescript
 > const respectsInjuries = llmScorer({
 >   name: 'respects-injuries',
->   model: 'openai-responses:gpt-6-sol',
+>   model: 'openai-responses:gpt-6.2-sol',
 >   system: 'Does the plan avoid exercises contraindicated by the stated injury?',
 >   applies: (_output, _input, annotations) => Boolean(annotations?.injury),
 > });
@@ -857,13 +857,13 @@ semantics, chat history, and model cost boundaries explicit.
 
 ```typescript
 const transcript = await ctx.transcribe({
-  model: 'gemini-transcription:gemini-3.5-transcribe',
+  model: 'gemini-transcription:gemini-transcribe-1',
   audio: { type: 'bytes', data: callBytes, mediaType: 'audio/mpeg' },
   timestamps: 'word',
 });
 
 const review = await ctx.ask(
-  agent({ model: 'google:gemini-3.8-flash' }),
+  agent({ model: 'google:gemini-helium' }),
   `Summarize this call and list concrete action items:\n${transcript.text}`,
   { maxTokens: 256 },
 );

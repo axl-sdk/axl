@@ -198,7 +198,7 @@ import { AxlTestRuntime, MockProvider } from '@axlsdk/testing';
 import { agent, workflow } from '@axlsdk/axl';
 import { z } from 'zod';
 
-const myAgent = agent({ model: 'openai-responses:gpt-6-sol', system: 'extract' });
+const myAgent = agent({ model: 'openai-responses:gpt-6.2-sol', system: 'extract' });
 
 const provider = MockProvider.sequence([
   { content: '{"v":3}', chunks: ['{"v":', '3', '}'] },
@@ -585,7 +585,7 @@ const scorers = [
 ];
 const config = defineEval({ workflow: 'captured', dataset: captured, scorers });
 const rescored = await runEval(config, recordedModelCall(), runtime);
-const replayed = await runEval(config, replayModelCall({ model: 'openai:gpt-4o' }), runtime);
+const replayed = await runEval(config, replayModelCall({ model: 'openai:gpt-6-luna' }), runtime);
 ```
 
 Both executors return a `ModelCallOutput`: `content`, parsed `json` when the
@@ -644,7 +644,7 @@ The CLI prints a `mean/p95` pair for the two model-comparison figures and a mean
 
 ```
   Timing        1.20s     1.10s     1.90s
-    openai-responses:gpt-6-sol  wire 412ms/980ms · first token 180ms/410ms · queued 38ms · retries 0ms  (48 calls, mean/p95 per call)
+    openai-responses:gpt-6.2-sol  wire 412ms/980ms · first token 180ms/410ms · queued 38ms · retries 0ms  (48 calls, mean/p95 per call)
 ```
 
 `item.timing` stays the compact per-item **sums** so a persisted eval artifact does not grow with call count. `summary.modelTiming` is not derived from it — the raw per-call blocks are pooled while the run is in memory, which is what makes its percentiles real per-call percentiles. A consumer holding only a saved artifact can recover totals from `item.timing`, but not the distribution.
@@ -662,7 +662,10 @@ pnpm test:integration           # routine cross-provider contract coverage
 pnpm test:integration:frontier  # paid exact newest-model certification
 ```
 
-The routine gate uses inexpensive models and excludes the current-model matrix. Run the
+The routine gate uses inexpensive models and excludes the current-model matrix. Most of its
+model IDs are named by role in
+[`live-models.ts`](../packages/axl/src/__tests__/live-models.ts), so replacing a retired
+model is a one-line change. Run the
 frontier gate when the catalog changes and before release; it checks exact IDs, streaming,
 tool continuation, usage, and pricing. Static-priced calls must report positive cost, while
 response-priced providers may report a nonnegative total. Record catalog changes in a dated,
@@ -708,9 +711,10 @@ AXL_MULTIMODAL_LIVE=1 ANTHROPIC_IMAGE_FILE_ID=file_... pnpm --filter @axlsdk/axl
 AXL_MULTIMODAL_LIVE=1 AXL_ANTHROPIC_TEMP_FILE=1 pnpm --filter @axlsdk/axl exec vitest run --config vitest.integration.config.ts src/__tests__/integration-multimodal-input.test.ts -t '\[L3\]'
 ```
 
-The tests use `gpt-4o-mini`, `claude-sonnet-4-5`, `gemini-3.7-flash`, and the
-representative OpenRouter `openai/gpt-4o-mini`, each with the checked-in Studio
-screenshot and low output token limit. The OpenRouter row certifies Axl's
+The tests take their model IDs from
+[`live-models.ts`](../packages/axl/src/__tests__/live-models.ts), the shared list
+for live tests, and use the checked-in Studio screenshot with a low output token
+limit. The OpenRouter row certifies Axl's
 generic transport, not the OpenRouter catalog; model/route capability remains
 upstream. On a normal successful path, the native blocking rows make six logical
 model invocations, eight with L3 configured, and nine with the optional L5

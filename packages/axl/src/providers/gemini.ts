@@ -261,7 +261,8 @@ function parseGeminiFunctionResponse(content: string): Record<string, unknown> {
 
 // ---------------------------------------------------------------------------
 // Per-token Standard-tier pricing (USD) for supported current Gemini models.
-// Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing.
+// Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing;
+// Gemini 4, 3 Flash Preview and the Flash-Lite audio rates on 2026-12-26.
 // The exact 3.6/3.7/3.8 Flash Standard rows have published promotional and
 // successor rates. Resolve the applicable schedule at each transport attempt's
 // dispatch; only the returned attempt contributes usage and cost.
@@ -281,12 +282,23 @@ type GeminiRate = {
    * billed at `input`, and text/image tokens are never billed at this rate — on
    * 2.5 Flash the two differ by more than 3x.
    *
-   * Reviewed 2026-09-25 against https://ai.google.dev/gemini-api/docs/pricing:
-   * Gemini 3.7 Flash publishes one input price (including audio); Gemini 2.5
-   * Flash publishes "$0.30 (text / image / video), $1.00 (audio)". The
-   * 3.7 Flash audio rate follows its dated Standard input price below.
+   * Some models publish a separate audio price; others publish one input price
+   * that covers audio, and that price is repeated here.
    */
   audioInput?: number;
+  /**
+   * What uncached input costs, as a multiple of its rate, when the prompt is
+   * long enough to be written to the cache. Absent ⇒ writes are free.
+   */
+  cacheWriteMultiplier?: number;
+};
+
+/** One input price for text, images and audio; no long-context tier. */
+const GEMINI_4_PRICING: Readonly<Record<string, GeminiRate>> = {
+  'gemini-4-carbon': { input: 4e-6, cached: 0.2e-6, output: 20e-6, audioInput: 4e-6 },
+  'gemini-4-neon': { input: 3e-6, cached: 0.15e-6, output: 15e-6, audioInput: 3e-6 },
+  'gemini-4-hydrogen': { input: 1.5e-6, cached: 0.075e-6, output: 7.5e-6, audioInput: 1.5e-6 },
+  'gemini-helium': { input: 1.5e-6, cached: 0.075e-6, output: 7.5e-6, audioInput: 1.5e-6 },
 };
 
 const GEMINI_PRICING: Record<string, GeminiRate> = {
@@ -297,7 +309,8 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     longContext: { input: 2.5e-6, cached: 0.25e-6, output: 15e-6 },
   },
   'gemini-2.5-flash': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6, audioInput: 1e-6 },
-  'gemini-2.5-flash-lite': { input: 0.1e-6, cached: 0.01e-6, output: 0.4e-6 },
+  'gemini-2.5-flash-lite': { input: 0.1e-6, cached: 0.01e-6, output: 0.4e-6, audioInput: 0.3e-6 },
+  'gemini-3-flash-preview': { input: 0.5e-6, cached: 0.05e-6, output: 3e-6, audioInput: 1e-6 },
   'gemini-3.1-pro-preview': {
     input: 2e-6,
     cached: 0.2e-6,
@@ -310,9 +323,14 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     output: 12e-6,
     longContext: { input: 4e-6, cached: 0.4e-6, output: 18e-6 },
   },
-  'gemini-3.1-flash-lite': { input: 0.25e-6, cached: 0.025e-6, output: 1.5e-6 },
+  'gemini-3.1-flash-lite': {
+    input: 0.25e-6,
+    cached: 0.025e-6,
+    output: 1.5e-6,
+    audioInput: 0.5e-6,
+  },
   'gemini-3.5-flash': { input: 1.5e-6, cached: 0.15e-6, output: 9e-6 },
-  'gemini-3.5-flash-lite': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6 },
+  'gemini-3.5-flash-lite': { input: 0.3e-6, cached: 0.03e-6, output: 2.5e-6, audioInput: 0.3e-6 },
   'gemini-3.6-flash': { input: 0.75e-6, cached: 0.075e-6, output: 3.75e-6 },
   'gemini-3.7-flash': {
     input: 0.75e-6,
@@ -321,6 +339,7 @@ const GEMINI_PRICING: Record<string, GeminiRate> = {
     audioInput: 0.75e-6,
   },
   'gemini-3.8-flash': { input: 0.75e-6, cached: 0.075e-6, output: 3.75e-6 },
+  ...GEMINI_4_PRICING,
 };
 
 /**
@@ -371,8 +390,38 @@ const GEMINI_FLASH_SUCCESSOR_PRICING: Readonly<Record<string, GeminiRate>> = {
 
 const GEMINI_FLASH_SUCCESSOR_START_MS = Date.UTC(2027, 0, 1);
 
+/**
+ * From 2027-01-12 Google bills Gemini 4 cache writes at 1.25x the input rate.
+ * Caching is automatic, and no documented usage field says how many tokens were
+ * written, so all uncached input of a cacheable prompt is priced as written. The
+ * result is an upper bound, at most 25% high on uncached input: the safe
+ * direction for `ctx.budget()`, for the reasons given above.
+ *
+ * Google names the day but not the hour. We use midnight UTC: if the change
+ * follows US time instead, cost is overstated for a few hours.
+ *
+ * Required re-verification: `.claude/rules/releasing.md` gates releases on
+ * rechecking the date, the multiplier and whether a write count is reported.
+ */
+const GEMINI_4_CACHE_WRITE_PRICING: Readonly<Record<string, GeminiRate>> = {
+  ...GEMINI_FLASH_SUCCESSOR_PRICING,
+  ...Object.fromEntries(
+    Object.entries(GEMINI_4_PRICING).map(([model, rate]) => [
+      model,
+      { ...rate, cacheWriteMultiplier: 1.25 },
+    ]),
+  ),
+};
+
+const GEMINI_4_CACHE_WRITE_START_MS = Date.UTC(2027, 0, 12);
+
+/** Shortest prompt, cached and uncached tokens together, that Gemini 4 caches. */
+const GEMINI_4_MIN_CACHEABLE_TOKENS = 4096;
+
 function geminiRatesAtDispatch(at: number): Readonly<Record<string, GeminiRate>> {
-  return at < GEMINI_FLASH_SUCCESSOR_START_MS ? GEMINI_PRICING : GEMINI_FLASH_SUCCESSOR_PRICING;
+  if (at < GEMINI_FLASH_SUCCESSOR_START_MS) return GEMINI_PRICING;
+  if (at < GEMINI_4_CACHE_WRITE_START_MS) return GEMINI_FLASH_SUCCESSOR_PRICING;
+  return GEMINI_4_CACHE_WRITE_PRICING;
 }
 
 type GeminiPriceUsage = {
@@ -396,6 +445,8 @@ type GeminiPricingContext = {
   model: string;
   serviceTier?: unknown;
   eligibleRequest: boolean;
+  /** The request turned cache writes off, so no input is billed as written. */
+  cacheWritesOff: boolean;
   /** Captured on each transport dispatch; the returned attempt owns the billed usage. */
   rates?: Readonly<Record<string, GeminiRate>>;
 };
@@ -543,7 +594,7 @@ function isEligibleGeminiPricing(
 function estimateGeminiCost(
   model: string,
   usage: GeminiPriceUsage,
-  rates: GeminiPricingContext['rates'],
+  { rates, cacheWritesOff }: Pick<GeminiPricingContext, 'rates' | 'cacheWritesOff'>,
 ): number | undefined {
   const pricing = rates && Object.hasOwn(rates, model) ? rates[model] : undefined;
   const cached = usage.cachedTokens ?? 0;
@@ -589,11 +640,24 @@ function estimateGeminiCost(
   // is unpriced rather than billed at the short-context audio rate.
   if (crossesLongContext && audio > 0) return undefined;
   const rate = crossesLongContext ? pricing.longContext! : pricing;
+  const writeMultiplier =
+    cacheWritesOff || usage.inputTokens < GEMINI_4_MIN_CACHEABLE_TOKENS
+      ? 1
+      : (pricing.cacheWriteMultiplier ?? 1);
   return (
-    (usage.inputTokens - cached - audio) * rate.input +
+    (usage.inputTokens - cached - audio) * rate.input * writeMultiplier +
     cached * rate.cached +
-    audio * (pricing.audioInput ?? 0) +
+    audio * (pricing.audioInput ?? 0) * writeMultiplier +
     usage.outputTokens * rate.output
+  );
+}
+
+/** Matches the one spelling each transport accepts; anything else prices as written. */
+function hasMode(cacheControl: unknown, mode: 'off' | 'OFF'): boolean {
+  return (
+    cacheControl !== null &&
+    typeof cacheControl === 'object' &&
+    (cacheControl as { mode?: unknown }).mode === mode
   );
 }
 
@@ -604,7 +668,9 @@ function safeTokenSum(...values: number[]): number | undefined {
 
 function normalizeGeminiUsage(raw: GeminiUsageMetadata): NormalizedGeminiUsage | undefined {
   const inputTokens = raw.promptTokenCount;
-  const completionTokens = raw.candidatesTokenCount;
+  // Google leaves this out when the model wrote no answer, for example when
+  // thinking used the whole output limit. The total check below still has to hold.
+  const completionTokens = raw.candidatesTokenCount ?? 0;
   const totalTokens = raw.totalTokenCount;
   const cachedTokens = raw.cachedContentTokenCount ?? 0;
   const reasoningTokens = raw.thoughtsTokenCount ?? 0;
@@ -665,60 +731,61 @@ const THINKING_BUDGETS: Record<string, number> = {
   max: 24576,
 };
 
-/** Gemini 3.x thinkingLevel values mapped from unified effort levels. */
-const THINKING_LEVELS: Record<string, string> = {
-  low: 'low',
-  medium: 'medium',
-  high: 'high',
-  xhigh: 'high', // 3.x has no xhigh tier; clamp to 'high'
-  max: 'high', // 3.x caps at 'high'
+type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
+type GeminiLevelModel = {
+  /** Every level the model accepts, lowest first. Anything else is a 400. */
+  levels: readonly [GeminiThinkingLevel, ...GeminiThinkingLevel[]];
+  /**
+   * The model no longer takes sampling settings or a terminal model turn:
+   * portable `temperature` is dropped and a prefill is refused before dispatch.
+   */
+  noSamplingOrPrefill?: true;
+  /** Output limit used when the caller sets none. Thinking counts toward it. */
+  defaultMaxTokens?: number;
 };
 
-/** Exact Gemini 3.x descriptors with thinkingLevel support. */
-const GEMINI_3X_MIN_THINKING_LEVEL = new Map<string, string>([
-  ['gemini-3-pro-preview', 'minimal'],
-  ['gemini-3-flash-preview', 'minimal'],
-  ['gemini-3.1-pro-preview', 'low'],
-  ['gemini-3.1-pro-preview-customtools', 'low'],
-  ['gemini-3.1-flash-lite', 'minimal'],
-  ['gemini-3.1-flash-lite-preview', 'minimal'],
-  ['gemini-3.5-flash', 'minimal'],
-  ['gemini-3.5-flash-lite', 'minimal'],
-  ['gemini-3.6-flash', 'minimal'],
-  // L4 live evidence: Interactions gemini-3.7-flash accepts low/medium/high,
-  // but rejects minimal. Keep this exact entry isolated from legacy aliases.
-  ['gemini-3.7-flash', 'low'],
-  // Current-model live evidence: gemini-3.8-flash has the same low floor.
-  ['gemini-3.8-flash', 'low'],
-]);
+/** Shared by Gemini 4 and Helium, which often spend 4,096 tokens on thinking alone. */
+const GEMINI_4_DEFAULTS = { noSamplingOrPrefill: true, defaultMaxTokens: 16_384 } as const;
 
-const GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE = new Set([
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash',
-]);
+const LOW_TO_HIGH = ['low', 'medium', 'high'] as const;
+const MINIMAL_TO_HIGH = ['minimal', ...LOW_TO_HIGH] as const;
 
-/** Check whether this exact descriptor uses thinkingLevel rather than thinkingBudget. */
-function isGemini3x(model: string): boolean {
-  return GEMINI_3X_MIN_THINKING_LEVEL.has(model);
+/**
+ * Models that take a named thinking level and can't turn thinking off, by exact
+ * ID. Any other model gets the Gemini 2.x token-budget shape.
+ */
+const GEMINI_LEVEL_MODELS: Readonly<Record<string, GeminiLevelModel>> = {
+  'gemini-3-pro-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3-flash-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.1-pro-preview': { levels: LOW_TO_HIGH },
+  'gemini-3.1-pro-preview-customtools': { levels: LOW_TO_HIGH },
+  'gemini-3.1-flash-lite': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.1-flash-lite-preview': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.5-flash': { levels: MINIMAL_TO_HIGH },
+  'gemini-3.5-flash-lite': { levels: MINIMAL_TO_HIGH, noSamplingOrPrefill: true },
+  'gemini-3.6-flash': { levels: MINIMAL_TO_HIGH, noSamplingOrPrefill: true },
+  // Live evidence: 3.7 and 3.8 Flash reject 'minimal'.
+  'gemini-3.7-flash': { levels: LOW_TO_HIGH },
+  'gemini-3.8-flash': { levels: LOW_TO_HIGH },
+  'gemini-4-carbon': { levels: LOW_TO_HIGH, ...GEMINI_4_DEFAULTS },
+  'gemini-4-neon': { levels: [...LOW_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
+  'gemini-4-hydrogen': { levels: [...LOW_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
+  'gemini-helium': { levels: [...MINIMAL_TO_HIGH, 'xhigh'], ...GEMINI_4_DEFAULTS },
+};
+
+function geminiLevelModel(model: string): GeminiLevelModel | undefined {
+  return Object.hasOwn(GEMINI_LEVEL_MODELS, model) ? GEMINI_LEVEL_MODELS[model] : undefined;
 }
 
 /**
- * Map thinkingBudget to Gemini thinkingLevel.
- *
- * Gemini 3.x uses `thinkingLevel` (string enum: 'low' | 'medium' | 'high').
- * Gemini 2.x uses `thinkingBudget` (integer token count).
- * Budget form `{ budgetTokens }` maps to nearest `thinkingLevel` on 3.x,
- * exact `thinkingBudget` on 2.x.
+ * Map a token budget to the nearest thinking level. These three levels are
+ * accepted by every model in {@link GEMINI_LEVEL_MODELS}.
  */
-function budgetToThinkingLevel(budgetTokens: number): string {
+function budgetToThinkingLevel(budgetTokens: number): GeminiThinkingLevel {
   if (budgetTokens <= 1024) return 'low';
   if (budgetTokens <= 5000) return 'medium';
   return 'high';
-}
-
-/** Get the minimum supported thinkingLevel for a 3.x model. */
-function minThinkingLevel(model: string): string {
-  return GEMINI_3X_MIN_THINKING_LEVEL.get(model) ?? 'minimal';
 }
 
 /**
@@ -727,14 +794,14 @@ function minThinkingLevel(model: string): string {
  * Gemini has two request shapes with different native fields for the SAME
  * portable knobs: the Interactions endpoint always speaks `thinking_level`
  * (even for 2.x), while `generateContent` speaks `thinkingConfig.thinkingLevel`
- * on 3.x and `thinkingConfig.thinkingBudget` on 2.x. This carries the rendering
- * for both so the mapping lives in exactly one place — including for
- * `effortResolution`, which must report what the request builders will send.
+ * on level-based models and `thinkingConfig.thinkingBudget` on 2.x. This carries
+ * the rendering for both so the mapping lives in exactly one place — including
+ * for `effortResolution`, which must report what the request builders will send.
  */
 type GeminiThinkingResolution = {
   /** `generation_config.thinking_level` for the Interactions endpoint. */
   interactionLevel: string | undefined;
-  /** `thinkingConfig.thinkingLevel` for `generateContent` (3.x models). */
+  /** `thinkingConfig.thinkingLevel` for `generateContent` (level-based models). */
   thinkingLevel: string | undefined;
   /** `thinkingConfig.thinkingBudget` for `generateContent` (2.x models). */
   thinkingBudget: number | undefined;
@@ -748,23 +815,23 @@ type GeminiThinkingResolution = {
  * Map the portable thinking knobs onto Gemini's native controls. Pure; the
  * single source of truth for both request builders and `effortResolution`.
  *
- * Clamps reported (R7a): only where the *unified* effort cannot be honored —
- * 3.x `'none'` (thinking cannot be disabled at all, so the model's minimum
- * level is sent) and 3.x `'xhigh'`/`'max'` (3.x caps at `'high'`). A 2.x model
- * disabling thinking honors the request exactly and is not a clamp.
+ * Clamps reported (R7a): only where the *unified* effort cannot be honored on a
+ * level-based model — `'none'` becomes the lowest accepted level, and an effort
+ * above the model's range becomes the highest. A 2.x model disabling thinking
+ * honors the request exactly and is not a clamp.
  */
 function resolveGeminiThinking(
   model: string,
   resolved: ResolvedThinkingOptions,
 ): GeminiThinkingResolution {
-  const is3x = isGemini3x(model);
+  const levels = geminiLevelModel(model)?.levels;
 
   if (resolved.thinkingDisabled) {
-    const minLevel = minThinkingLevel(model);
-    if (is3x) {
+    if (levels) {
+      const lowest = levels[0];
       return {
-        interactionLevel: minLevel,
-        thinkingLevel: minLevel,
+        interactionLevel: lowest,
+        thinkingLevel: lowest,
         thinkingBudget: undefined,
         attachThoughts: false,
         // A `thinkingBudget: 0` disable has no unified effort to report against;
@@ -772,8 +839,8 @@ function resolveGeminiThinking(
         clamp:
           resolved.effort === 'none'
             ? {
-                effective: minLevel,
-                cause: `Gemini 3.x models cannot disable thinking; using the model minimum thinking level '${minLevel}'`,
+                effective: lowest,
+                cause: `${model} cannot disable thinking; using its lowest thinking level '${lowest}'`,
               }
             : undefined,
       };
@@ -791,17 +858,18 @@ function resolveGeminiThinking(
     const level = budgetToThinkingLevel(budget);
     return {
       interactionLevel: level,
-      thinkingLevel: is3x ? level : undefined,
-      thinkingBudget: is3x ? undefined : budget,
+      thinkingLevel: levels ? level : undefined,
+      thinkingBudget: levels ? undefined : budget,
       attachThoughts: resolved.includeThoughts,
     };
   }
 
   if (resolved.activeEffort) {
     const effort = resolved.activeEffort;
-    const budget = THINKING_BUDGETS[effort] ?? 5000;
-    if (is3x) {
-      const level = THINKING_LEVELS[effort] ?? 'medium';
+    if (levels) {
+      // Every model accepts low through high, so an unaccepted effort is always
+      // above the range and its nearest level is the highest one.
+      const level = levels.find((accepted) => accepted === effort) ?? levels[levels.length - 1];
       return {
         interactionLevel: level,
         thinkingLevel: level,
@@ -812,10 +880,11 @@ function resolveGeminiThinking(
             ? undefined
             : {
                 effective: level,
-                cause: `Gemini 3.x thinking levels cap at 'high'; effort '${effort}' maps to '${level}'`,
+                cause: `${model} thinking levels stop at '${level}'; effort '${effort}' maps to '${level}'`,
               },
       };
     }
+    const budget = THINKING_BUDGETS[effort] ?? 5000;
     return {
       interactionLevel: budgetToThinkingLevel(budget),
       thinkingLevel: undefined,
@@ -945,10 +1014,14 @@ export class GeminiProvider implements Provider {
     return 'lossy';
   }
 
-  /** Report a clamped `effort` (R7a). Gemini 3.x cannot disable thinking and
-   *  caps at `'high'`, so `'none'`, `'xhigh'` and `'max'` are not honored
-   *  verbatim there. Everything else — including 2.x disabled thinking — is
-   *  sent as asked, so there is nothing to report. */
+  /** Larger default output limit for the models whose thinking needs it. */
+  defaultMaxTokens(model: string): number | undefined {
+    return geminiLevelModel(model)?.defaultMaxTokens;
+  }
+
+  /** Report a clamped `effort` (R7a): one outside the levels the model accepts
+   *  (see `GEMINI_LEVEL_MODELS`). Everything else — including 2.x disabled
+   *  thinking — is sent as asked, so there is nothing to report. */
   effortResolution(
     options: Pick<
       ChatOptions,
@@ -1034,7 +1107,7 @@ export class GeminiProvider implements Provider {
     if (hasRichGeminiMessages(messages)) return this.chatInteraction(messages, options);
     const body = this.buildRequestBody(messages, options);
     const pricingContext = this.pricingContext(this.requestModel(options), body);
-    this.assertSafeGemini3Continuation(messages, pricingContext.model);
+    this.assertSafeContinuation(messages, pricingContext.model);
     const headers = this.buildHeaders(await this.resolveKey());
 
     const recorder = new CallTimingRecorder(options.requestLifecycle);
@@ -1082,7 +1155,7 @@ export class GeminiProvider implements Provider {
     }
     const body = this.buildRequestBody(messages, options);
     const pricingContext = this.pricingContext(this.requestModel(options), body);
-    this.assertSafeGemini3Continuation(messages, pricingContext.model);
+    this.assertSafeContinuation(messages, pricingContext.model);
     const headers = this.buildHeaders(await this.resolveKey());
 
     const recorder = new CallTimingRecorder(options.requestLifecycle);
@@ -1470,7 +1543,7 @@ export class GeminiProvider implements Provider {
     ) {
       return undefined;
     }
-    return estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext.rates);
+    return estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext);
   }
 
   /**
@@ -1728,7 +1801,8 @@ export class GeminiProvider implements Provider {
   }
 
   private assertInteractionTerminalStatus(status: unknown, toolCallCount: number): void {
-    if (status === 'completed') return;
+    // `incomplete` means the output limit was reached: a cut-off answer, not a failure.
+    if (status === 'completed' || status === 'incomplete') return;
     if (status === 'requires_action' && toolCallCount > 0) return;
     const normalizedStatus = typeof status === 'string' ? status : 'unknown';
     throw new ProviderError({
@@ -1782,6 +1856,7 @@ export class GeminiProvider implements Provider {
         this.baseUrl === CANONICAL_GEMINI_BASE_URL &&
         isStandardGeminiRequestTier(body.serviceTier) &&
         this.isModeledInteractionRequest(body),
+      cacheWritesOff: hasMode(body.cache_control, 'off'),
     };
   }
 
@@ -1845,6 +1920,7 @@ export class GeminiProvider implements Provider {
       serviceTier: body.serviceTier,
       eligibleRequest:
         this.baseUrl === CANONICAL_GEMINI_BASE_URL && this.isTextOnlyClientRequest(body),
+      cacheWritesOff: hasMode(body.cacheControl, 'OFF'),
     };
   }
 
@@ -1854,11 +1930,12 @@ export class GeminiProvider implements Provider {
       : options.model;
   }
 
-  private assertSafeGemini3Continuation(messages: ChatMessage[], model: string): void {
+  private assertSafeContinuation(messages: ChatMessage[], model: string): void {
     // Map into fresh request objects before inspecting the terminal turn. This
     // treats an empty assistant message as absent, does not mutate the caller's
     // history, and catches an actual model/tool-call continuation prefill.
-    if (GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE.has(model)) {
+    const levelModel = geminiLevelModel(model);
+    if (levelModel?.noSamplingOrPrefill) {
       const mapped = this.mapMessages(messages.filter((message) => message.role !== 'system'));
       if (mapped.at(-1)?.role === 'model') {
         throw new Error(
@@ -1867,7 +1944,7 @@ export class GeminiProvider implements Provider {
       }
     }
 
-    if (!isGemini3x(model)) return;
+    if (!levelModel) return;
 
     const replayedNativeCallIds = new Set<string>();
     for (const message of messages) {
@@ -2016,10 +2093,7 @@ export class GeminiProvider implements Provider {
 
     const generationConfig: Record<string, unknown> = {};
 
-    if (
-      options.temperature !== undefined &&
-      !GEMINI_MODELS_WITHOUT_PORTABLE_TEMPERATURE.has(requestModel)
-    ) {
+    if (options.temperature !== undefined && !geminiLevelModel(requestModel)?.noSamplingOrPrefill) {
       generationConfig.temperature = options.temperature;
     }
     if (options.maxTokens !== undefined) {
@@ -2046,7 +2120,7 @@ export class GeminiProvider implements Provider {
     }
 
     // Map effort/thinkingBudget/includeThoughts to Gemini's thinkingConfig.
-    // `generateContent` is level-based on 3.x and budget-based on 2.x; the
+    // `generateContent` is budget-based on 2.x and level-based after it; the
     // shared resolver decides which, so both endpoints stay in step.
     const thinkingPlan = resolveGeminiThinking(requestModel, resolveThinkingOptions(options));
     const thinkingConfig: Record<string, unknown> = {};
@@ -2300,7 +2374,7 @@ export class GeminiProvider implements Provider {
         json.usageMetadata?.serviceTier !== undefined &&
           !isDefinitiveStandardGeminiResponseTier(json.usageMetadata.serviceTier),
       )
-        ? estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext.rates)
+        ? estimateGeminiCost(effectiveModel, normalized.pricingUsage, pricingContext)
         : undefined;
 
     // Attach raw Gemini parts as providerMetadata so they can be sent back
@@ -2331,8 +2405,9 @@ export class GeminiProvider implements Provider {
     };
   }
 
-  private isTextOnlyGeminiResponse(candidate: GeminiCandidate | undefined): boolean {
-    return candidate?.content?.parts.every((part) => !this.isNonTextGeminiPart(part)) ?? false;
+  private isTextOnlyGeminiResponse(candidate: GeminiCandidate): boolean {
+    // Google sends `content: {}` when thinking used the whole output limit.
+    return candidate.content?.parts?.every((part) => !this.isNonTextGeminiPart(part)) ?? true;
   }
 
   // ---------------------------------------------------------------------------
@@ -2447,7 +2522,7 @@ export class GeminiProvider implements Provider {
           hasDefinitiveStandardResponseTier,
           hasInvalidResponseTier,
         )
-          ? estimateGeminiCost(effectiveModel, normalizedUsage.pricingUsage, pricingContext.rates)
+          ? estimateGeminiCost(effectiveModel, normalizedUsage.pricingUsage, pricingContext)
           : undefined;
       yield {
         type: 'done',
@@ -2755,7 +2830,7 @@ type GeminiResponse = {
 type GeminiCandidate = {
   content?: {
     role: string;
-    parts: Array<{
+    parts?: Array<{
       text?: string;
       thought?: boolean;
       functionCall?: { id?: string; name: string; args: Record<string, unknown> };

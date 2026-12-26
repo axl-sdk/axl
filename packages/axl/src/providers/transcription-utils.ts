@@ -3,14 +3,17 @@ import type { RecordedAudioSource, Transcript } from '../transcription.js';
 import type { TranscriptionProviderRequest } from './transcription-types.js';
 
 export const OPENAI_TRANSCRIPTION_MODEL = 'gpt-transcribe';
-export const GEMINI_TRANSCRIPTION_MODEL = 'gemini-3.5-transcribe';
+export const GEMINI_TRANSCRIPTION_MODELS = [
+  'gemini-transcribe-1',
+  'gemini-3.5-transcribe',
+] as const;
 
 export function requireExactTranscriptionModel(
   provider: string,
   model: string,
-  expected: string,
+  ...supported: readonly string[]
 ): void {
-  if (model !== expected) {
+  if (!supported.includes(model)) {
     throw new UnsupportedTranscriptionInputError({
       provider,
       model,

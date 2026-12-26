@@ -25,6 +25,7 @@ import { GeminiProvider } from '../providers/gemini.js';
 import { anthropicQuotaDialect, openaiQuotaDialect } from '../providers/quota.js';
 import type { ChatMessage, ChatOptions, Provider, StreamChunk } from '../providers/types.js';
 import type { CallTiming } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 const OPENAI_KEY = process.env.OPENAI_API_KEY;
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
@@ -106,12 +107,12 @@ function expectLanes(h: Headers, lanes: string[]): void {
   }
 }
 
-describe.skipIf(!OPENAI_KEY)('L1: OpenAI 2xx quota headers (gpt-5.6-luna)', () => {
+describe.skipIf(!OPENAI_KEY)(`L1: OpenAI 2xx quota headers (${LIVE_MODELS.openai})`, () => {
   it('non-stream and stream both carry request and token lanes that hint parses', async () => {
     const seen = await chatAndStream(
       'L1',
       new OpenAIProvider({ apiKey: OPENAI_KEY! }),
-      'gpt-5.6-luna',
+      LIVE_MODELS.openai,
       { effort: 'none' },
     );
     for (const { status, headers } of seen) {
@@ -124,32 +125,36 @@ describe.skipIf(!OPENAI_KEY)('L1: OpenAI 2xx quota headers (gpt-5.6-luna)', () =
   }, 60_000);
 });
 
-describe.skipIf(!ANTHROPIC_KEY)('L2: Anthropic 2xx quota headers (claude-haiku-4-5)', () => {
-  it('non-stream and stream both carry the anthropic-ratelimit lanes that hint parses', async () => {
-    const seen = await chatAndStream(
-      'L2',
-      new AnthropicProvider({ apiKey: ANTHROPIC_KEY! }),
-      'claude-haiku-4-5',
-    );
-    for (const { status, headers } of seen) {
-      expect(status).toBe(200);
-      expectLanes(headers, [
-        'anthropic-ratelimit-requests-{kind}',
-        'anthropic-ratelimit-input-tokens-{kind}',
-        'anthropic-ratelimit-output-tokens-{kind}',
-      ]);
-      const hint = anthropicQuotaDialect.hint(headers);
-      expect(hint).toBeGreaterThanOrEqual(0);
-      expect(hint).toBeLessThanOrEqual(1);
-    }
-  }, 60_000);
-});
+describe.skipIf(!ANTHROPIC_KEY)(
+  `L2: Anthropic 2xx quota headers (${LIVE_MODELS.anthropic})`,
+  () => {
+    it('non-stream and stream both carry the anthropic-ratelimit lanes that hint parses', async () => {
+      const seen = await chatAndStream(
+        'L2',
+        new AnthropicProvider({ apiKey: ANTHROPIC_KEY! }),
+        LIVE_MODELS.anthropic,
+        { effort: 'none' },
+      );
+      for (const { status, headers } of seen) {
+        expect(status).toBe(200);
+        expectLanes(headers, [
+          'anthropic-ratelimit-requests-{kind}',
+          'anthropic-ratelimit-input-tokens-{kind}',
+          'anthropic-ratelimit-output-tokens-{kind}',
+        ]);
+        const hint = anthropicQuotaDialect.hint(headers);
+        expect(hint).toBeGreaterThanOrEqual(0);
+        expect(hint).toBeLessThanOrEqual(1);
+      }
+    }, 60_000);
+  },
+);
 
-describe.skipIf(!GOOGLE_KEY)('L4: Gemini 2xx headers (gemini-3.6-flash)', () => {
+describe.skipIf(!GOOGLE_KEY)(`L4: Gemini 2xx headers (${LIVE_MODELS.gemini})`, () => {
   it('records which quota headers Gemini sends, if any', async () => {
     const { seen } = recordHeaders();
     const provider = new GeminiProvider({ apiKey: GOOGLE_KEY! });
-    await provider.chat(PROMPT, { model: 'gemini-3.6-flash', maxTokens: 32 });
+    await provider.chat(PROMPT, { model: LIVE_MODELS.gemini, maxTokens: 32 });
     expect(seen.length).toBeGreaterThanOrEqual(1);
     const names: string[] = [];
     seen[0].headers.forEach((_v, name) => names.push(name));
@@ -167,7 +172,7 @@ describe.skipIf(!GOOGLE_KEY)('L10: zero added wait on a dialect-less scope (Gemi
     const { seen } = recordHeaders();
     const provider = new GeminiProvider({ apiKey: GOOGLE_KEY! });
     const results = await Promise.all(
-      [0, 1, 2].map(() => provider.chat(PROMPT, { model: 'gemini-3.6-flash', maxTokens: 32 })),
+      [0, 1, 2].map(() => provider.chat(PROMPT, { model: LIVE_MODELS.gemini, maxTokens: 32 })),
     );
     const timings = results.map((r) => r.timing);
     evidence('L10', { statuses: seen.map((s) => s.status), timings });
@@ -200,7 +205,9 @@ describe.skipIf(!ANTHROPIC_KEY)(
         },
       ];
       const results = await Promise.all(
-        [0, 1, 2].map(() => provider.chat(messages, { model: 'claude-haiku-4-5', maxTokens: 5 })),
+        [0, 1, 2].map(() =>
+          provider.chat(messages, { model: LIVE_MODELS.anthropic, maxTokens: 5, effort: 'none' }),
+        ),
       );
       const timings = results.map((r) => r.timing);
       evidence('L8-image', {

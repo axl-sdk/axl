@@ -21,7 +21,10 @@ import { CallTimingRecorder, withCallTiming, withChatTiming } from './call-timin
 import { buildProviderError, ProviderError } from './errors.js';
 import type { RateLimitConfig } from './rate-limiter.js';
 import { AdapterGovernors, type ScopeGovernor } from './governor-pool.js';
-import { isBuiltinTablePricingEligible } from './builtin-table-pricing.js';
+import {
+  builtinTableRateMultiplier,
+  isBuiltinTablePricingEligible,
+} from './builtin-table-pricing.js';
 import { assertSafeProviderBaseUrl } from '../http-transport.js';
 import type { InputAudioPart, InputContentPart, InputMediaSource, ModelInput } from '../input.js';
 import type { RecordedAudioSource } from '../transcription.js';
@@ -1082,15 +1085,12 @@ export class OpenAICompatibleProvider implements Provider {
         ) {
           return undefined;
         }
-        if (
-          !isBuiltinTablePricingEligible(this.profile, {
-            baseUrl: this.baseUrl,
-            request: context?.request,
-            response: context?.response,
-          })
-        ) {
-          return undefined;
-        }
+        const pricingContext = {
+          baseUrl: this.baseUrl,
+          request: context?.request,
+          response: context?.response,
+        };
+        if (!isBuiltinTablePricingEligible(this.profile, pricingContext)) return undefined;
         // Guard against NaN from a provider that reports malformed token counts —
         // a NaN cost would poison budget totals and the axl.agent.cost span.
         const c = priceFromTable(
@@ -1101,7 +1101,9 @@ export class OpenAICompatibleProvider implements Provider {
           usage.cached_tokens,
           p.match,
         );
-        return c !== undefined && Number.isFinite(c) ? c : undefined;
+        return c !== undefined && Number.isFinite(c)
+          ? c * builtinTableRateMultiplier(this.profile, pricingContext)
+          : undefined;
       }
       default: {
         // Exhaustiveness: a new PricingSource variant must be wired here, not
@@ -1528,6 +1530,7 @@ type OpenAIChatResponse = {
 
 type OpenAIModelResponse = {
   model?: string;
+  created?: unknown;
   service_tier?: unknown;
   serviceTier?: unknown;
   usage?: OpenAIUsage;

@@ -3012,31 +3012,34 @@ describe('AnthropicProvider.effortResolution', () => {
     expect(new AnthropicProvider().effortResolution({ model, effort })).toBeUndefined();
   });
 
-  it('reports nothing without an effort, for an unknown model, or under a budget override', () => {
+  it('reports nothing without an effort, or under a budget override', () => {
     const provider = new AnthropicProvider();
     expect(provider.effortResolution({ model: 'claude-fable-5' })).toBeUndefined();
-    expect(provider.effortResolution({ model: 'claude-unknown-9', effort: 'max' })).toBeUndefined();
+    expect(provider.effortResolution({ model: 'claude-unknown-9' })).toBeUndefined();
     expect(
       provider.effortResolution({ model: 'claude-fable-5', effort: 'none', thinkingBudget: 2000 }),
     ).toBeUndefined();
   });
 
-  it('reports that a priced-but-uncharacterized model dropped the requested effort', () => {
+  it('reports that a model without a capability entry dropped the requested effort', async () => {
     const provider = new AnthropicProvider();
-    // Mythos is priced (so Axl claims support) but has no capability entry, so
-    // no reasoning control reaches the wire. That must be visible, not silent.
-    for (const model of ['claude-mythos-5-1', 'claude-mythos-5']) {
+    // Priced (Mythos) or unknown to this version, no reasoning control reaches
+    // the wire. That must be visible, not silent.
+    for (const model of ['claude-mythos-5-1', 'claude-mythos-5', 'claude-unknown-9']) {
       const resolution = provider.effortResolution({ model, effort: 'max' });
       expect(resolution).toMatchObject({
         requested: 'max',
         effective: 'unset',
         clamped: true,
       });
-      expect(resolution!.cause).toContain('no capability entry');
+      expect(resolution!.cause).toContain('was not sent and had no effect');
     }
 
-    // An unpriced pass-through ID stays silent: Axl claims nothing about it.
-    expect(provider.effortResolution({ model: 'claude-unknown-9', effort: 'max' })).toBeUndefined();
+    const fetchMock = mockFetch({ json: () => Promise.resolve(response) });
+    const ask = { model: 'claude-unknown-9', maxTokens: 1024 };
+    await provider.chat([{ role: 'user', content: 'Hello' }], { ...ask, effort: 'max' });
+    await provider.chat([{ role: 'user', content: 'Hello' }], ask);
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body);
   });
 
   it('resolves against the providerOptions model override', () => {

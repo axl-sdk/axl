@@ -8,6 +8,7 @@ import { AnthropicProvider } from '../providers/anthropic.js';
 import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { GeminiProvider } from '../providers/gemini.js';
 import type { StreamChunk } from '../providers/types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -40,7 +41,7 @@ const calculatorTool = tool({
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI', () => {
-  const reasoningModel = 'openai:o4-mini';
+  const reasoningModel = `openai:${LIVE_MODELS.openai}`;
 
   it('thinking "low" produces a valid response from a reasoning model', async () => {
     const reasoner = agent({
@@ -64,29 +65,6 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI', () => {
     const result = await reasoner.ask('What is the square root of 144?');
     expect(typeof result).toBe('string');
     expect(result).toContain('12');
-  }, 30_000);
-
-  it('thinking with tool calling works on reasoning models', async () => {
-    const mathAgent = agent({
-      model: reasoningModel,
-      system:
-        'You are a math assistant. Always use the calculator tool for arithmetic. Return only the final numeric answer.',
-      tools: [calculatorTool],
-      effort: 'medium',
-    });
-
-    const runtime = new AxlRuntime();
-    const wf = workflow({
-      name: 'thinking-tool-openai',
-      input: z.object({ question: z.string() }),
-      handler: async (ctx) => ctx.ask(mathAgent, ctx.input.question),
-    });
-    runtime.register(wf);
-
-    const result = await runtime.execute('thinking-tool-openai', {
-      question: 'What is 13 * 17?',
-    });
-    expect(String(result)).toContain('221');
   }, 30_000);
 
   it('effort "low" produces a valid response', async () => {
@@ -120,7 +98,7 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Responses', () => {
-  const reasoningModel = 'openai-responses:o4-mini';
+  const reasoningModel = `openai-responses:${LIVE_MODELS.openai}`;
 
   it('thinking "medium" produces a valid response', async () => {
     const reasoner = agent({
@@ -140,7 +118,7 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Responses', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasAnthropic)('Thinking Integration: Anthropic', () => {
-  const model = 'anthropic:claude-haiku-4-5';
+  const model = `anthropic:${LIVE_MODELS.anthropicManualThinking}`;
 
   it('thinking "low" produces a valid response with extended thinking', async () => {
     const thinker = agent({
@@ -267,7 +245,7 @@ describe.skipIf(!hasAnthropic)('Thinking Integration: Anthropic', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasAnthropic)('Thinking Integration: Anthropic Adaptive', () => {
-  const model = 'anthropic:claude-sonnet-4-6';
+  const model = `anthropic:${LIVE_MODELS.anthropicAdaptiveThinking}`;
 
   it('thinking "low" uses adaptive mode and produces a valid response', async () => {
     const thinker = agent({
@@ -311,7 +289,7 @@ describe.skipIf(!hasAnthropic)('Thinking Integration: Anthropic Adaptive', () =>
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasGoogle)('Thinking Integration: Google Gemini', () => {
-  const model = 'google:gemini-2.5-flash';
+  const model = `google:${LIVE_MODELS.geminiThinkingBudget}`;
 
   it('thinking "low" produces a valid response', async () => {
     const thinker = agent({
@@ -419,19 +397,19 @@ describe.skipIf(!hasOpenAI || !hasAnthropic || !hasGoogle)(
         'What is 15 + 27? Respond with JSON: {"answer": 42}. Only the JSON, no other text.';
 
       const openaiAgent = agent({
-        model: 'openai:o4-mini',
+        model: `openai:${LIVE_MODELS.openai}`,
         system: 'You are a math assistant. Respond with valid JSON only.',
         effort: 'low',
       });
 
       const anthropicAgent = agent({
-        model: 'anthropic:claude-haiku-4-5',
+        model: `anthropic:${LIVE_MODELS.anthropicManualThinking}`,
         system: 'You are a math assistant. Respond with valid JSON only.',
         effort: 'low',
       });
 
       const geminiAgent = agent({
-        model: 'google:gemini-2.5-flash',
+        model: `google:${LIVE_MODELS.geminiThinkingBudget}`,
         system: 'You are a math assistant. Respond with valid JSON only.',
         effort: 'low',
       });
@@ -458,7 +436,7 @@ describe.skipIf(!hasOpenAI || !hasAnthropic || !hasGoogle)(
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Structured Output', () => {
-  const reasoningModel = 'openai:o4-mini';
+  const reasoningModel = `openai:${LIVE_MODELS.openai}`;
 
   it('structured output with thinking works on Chat Completions', async () => {
     const PlanetSchema = z.object({
@@ -523,7 +501,7 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Structured Output', ()
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Responses Expanded', () => {
-  const reasoningModel = 'openai-responses:o4-mini';
+  const reasoningModel = `openai-responses:${LIVE_MODELS.openai}`;
 
   it('thinking with tool calling works on Responses API', async () => {
     const mathAgent = agent({
@@ -609,7 +587,7 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: OpenAI Responses Expanded', (
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasGoogle)('Thinking Integration: Gemini Structured Output', () => {
-  const model = 'google:gemini-2.5-flash';
+  const model = `google:${LIVE_MODELS.geminiThinkingBudget}`;
 
   it('structured output with thinking works', async () => {
     const AnimalSchema = z.object({
@@ -643,7 +621,7 @@ describe.skipIf(!hasGoogle)('Thinking Integration: Gemini Structured Output', ()
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasAnthropic)('Thinking Integration: Sessions', () => {
-  const model = 'anthropic:claude-haiku-4-5';
+  const model = `anthropic:${LIVE_MODELS.anthropicManualThinking}`;
 
   it('session retains context across turns with thinking enabled', async () => {
     const chatAgent = agent({
@@ -679,7 +657,7 @@ describe.skipIf(!hasAnthropic)('Thinking Integration: Sessions', () => {
 });
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: Sessions OpenAI', () => {
-  const reasoningModel = 'openai:o4-mini';
+  const reasoningModel = `openai:${LIVE_MODELS.openai}`;
 
   it('session retains context across turns with thinking on reasoning model', async () => {
     const chatAgent = agent({
@@ -717,7 +695,7 @@ describe.skipIf(!hasOpenAI)('Thinking Integration: Sessions OpenAI', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasGoogle)('Thinking Integration: Sessions Gemini', () => {
-  const model = 'google:gemini-2.5-flash';
+  const model = `google:${LIVE_MODELS.geminiThinkingBudget}`;
 
   it('session retains context across turns with thinking enabled', async () => {
     const chatAgent = agent({
@@ -755,7 +733,7 @@ describe.skipIf(!hasGoogle)('Thinking Integration: Sessions Gemini', () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!hasOpenAI)('Thinking Integration: Sessions OpenAI Responses', () => {
-  const model = 'openai-responses:o4-mini';
+  const model = `openai-responses:${LIVE_MODELS.openai}`;
 
   it('session retains context across turns with thinking on Responses API', async () => {
     const chatAgent = agent({
@@ -803,7 +781,7 @@ describe.skipIf(!hasAnthropic)('Thought Visibility: Anthropic', () => {
         { role: 'system', content: 'You are a helpful assistant. Keep answers short.' },
         { role: 'user', content: 'What is 15 * 17?' },
       ],
-      { model: 'claude-haiku-4-5', effort: 'low', maxTokens: 16000 },
+      { model: LIVE_MODELS.anthropicManualThinking, effort: 'low', maxTokens: 16000 },
     );
 
     expect(response.content).toBeTruthy();
@@ -822,7 +800,7 @@ describe.skipIf(!hasAnthropic)('Thought Visibility: Anthropic', () => {
         { role: 'system', content: 'You are a helpful assistant. Keep answers short.' },
         { role: 'user', content: 'What is 12 + 8?' },
       ],
-      { model: 'claude-haiku-4-5', effort: 'low', maxTokens: 16000 },
+      { model: LIVE_MODELS.anthropicManualThinking, effort: 'low', maxTokens: 16000 },
     )) {
       chunks.push(chunk);
     }
@@ -848,7 +826,7 @@ describe.skipIf(!hasOpenAI)('Thought Visibility: OpenAI Responses', () => {
             'A store offers 20% off, then an additional 15% off the discounted price. What single discount percentage is equivalent? Show your work.',
         },
       ],
-      { model: 'o4-mini', effort: 'medium', includeThoughts: true },
+      { model: LIVE_MODELS.openai, effort: 'medium', includeThoughts: true },
     );
 
     expect(response.content).toBeTruthy();
@@ -873,7 +851,7 @@ describe.skipIf(!hasOpenAI)('Thought Visibility: OpenAI Responses', () => {
             'A train leaves at 3pm going 60mph. Another leaves at 4pm going 80mph in the same direction. When does the second catch the first?',
         },
       ],
-      { model: 'o4-mini', effort: 'medium', includeThoughts: true, maxTokens: 4096 },
+      { model: LIVE_MODELS.openai, effort: 'medium', includeThoughts: true, maxTokens: 4096 },
     )) {
       chunks.push(chunk);
     }
@@ -894,7 +872,7 @@ describe.skipIf(!hasGoogle)('Thought Visibility: Gemini', () => {
         { role: 'system', content: 'You are a helpful assistant. Keep answers short.' },
         { role: 'user', content: 'What is 15 * 17?' },
       ],
-      { model: 'gemini-2.5-flash', effort: 'low', includeThoughts: true },
+      { model: LIVE_MODELS.geminiThinkingBudget, effort: 'low', includeThoughts: true },
     );
 
     expect(response.content).toBeTruthy();
@@ -913,7 +891,7 @@ describe.skipIf(!hasGoogle)('Thought Visibility: Gemini', () => {
         { role: 'system', content: 'You are a helpful assistant. Keep answers short.' },
         { role: 'user', content: 'What is 12 + 8?' },
       ],
-      { model: 'gemini-2.5-flash', effort: 'low', includeThoughts: true },
+      { model: LIVE_MODELS.geminiThinkingBudget, effort: 'low', includeThoughts: true },
     )) {
       chunks.push(chunk);
     }

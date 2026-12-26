@@ -26,7 +26,7 @@ tsup (ESM + CJS + DTS).
 - **Agentic primitives are on `ctx`**: `ctx.ask` / `delegate` / `spawn` / `vote` / `verify` /
   `race` / `parallel` / `map` / `budget` / `awaitHuman` / `remember` / `recall` / `forget` /
   `log` / `checkpoint`. Signatures: `docs/api-reference.md`.
-- **Provider URI scheme**: `provider:model` (e.g. `openai:gpt-4o`, `anthropic:…`,
+- **Provider URI scheme**: `provider:model` (e.g. `openai:gpt-6-luna`, `anthropic:…`,
   `openai-responses:…`). `ProviderRegistry` resolves + lazy-instantiates.
 - **Agents are inert** definitions until called via `ctx.ask()` / `agent.ask()`.
   **Workflows** are named async functions receiving a `WorkflowContext`.

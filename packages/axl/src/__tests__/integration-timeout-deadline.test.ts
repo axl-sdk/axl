@@ -10,6 +10,7 @@ import { OpenAIResponsesProvider } from '../providers/openai-responses.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import type { Provider } from '../providers/types.js';
 import type { AxlEvent, ModelInput } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 /**
  * Live certification for Spec 23. Mocked transports prove deterministic timer
@@ -22,8 +23,6 @@ type LiveCase = {
   model: string;
   make: () => Provider;
   prompt?: ModelInput;
-  maxTokens?: number;
-  effort?: 'minimal';
 };
 
 const textPrompt =
@@ -39,36 +38,32 @@ const cases: LiveCase[] = [
   {
     name: 'openai-chat',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: () => new OpenAIProvider({ apiKey: process.env.OPENAI_API_KEY! }),
   },
   {
     name: 'openai-responses',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-5-nano',
+    model: LIVE_MODELS.openai,
     make: () => new OpenAIResponsesProvider({ apiKey: process.env.OPENAI_API_KEY! }),
-    // This reasoning model can consume a 128-token budget before emitting any
-    // output text; 512 remains a tiny live probe and reliably reaches a token.
-    maxTokens: 512,
-    effort: 'minimal',
     prompt: 'Reply with exactly the single word: green',
   },
   {
     name: 'anthropic',
     key: process.env.ANTHROPIC_API_KEY,
-    model: 'claude-haiku-4-5',
+    model: LIVE_MODELS.anthropic,
     make: () => new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY! }),
   },
   {
     name: 'google-generate-content',
     key: process.env.GOOGLE_API_KEY,
-    model: 'gemini-3.5-flash-lite',
+    model: LIVE_MODELS.gemini,
     make: () => new GeminiProvider({ apiKey: process.env.GOOGLE_API_KEY! }),
   },
   {
     name: 'google-interactions',
     key: process.env.GOOGLE_API_KEY,
-    model: 'gemini-3.8-flash',
+    model: LIVE_MODELS.gemini,
     make: () => new GeminiProvider({ apiKey: process.env.GOOGLE_API_KEY! }),
     prompt: [
       { type: 'text', text: 'Describe the color in this one-pixel image in one short sentence.' },
@@ -81,7 +76,7 @@ const cases: LiveCase[] = [
   {
     name: 'openai-compatible-profile',
     key: process.env.OPENAI_API_KEY,
-    model: 'gpt-4.1-nano',
+    model: LIVE_MODELS.openai,
     make: () =>
       new OpenAICompatibleProvider({
         apiKey: process.env.OPENAI_API_KEY!,
@@ -132,8 +127,9 @@ for (const live of cases) {
 
       await expect(
         ctx.ask(liveAgent, live.prompt ?? textPrompt, {
-          maxTokens: live.maxTokens ?? 128,
-          effort: live.effort,
+          maxTokens: 128,
+          // Thinking would spend the small output limit before any text.
+          effort: 'none',
           signal: controller.signal,
         }),
       ).rejects.toBe(reason);
@@ -154,8 +150,8 @@ for (const live of cases) {
         system: 'Answer directly and briefly.',
       });
       const result = await ctx.ask(liveAgent, live.prompt ?? textPrompt, {
-        maxTokens: live.maxTokens ?? 128,
-        effort: live.effort,
+        maxTokens: 128,
+        effort: 'none',
         stallTimeout: '20s',
         signal: AbortSignal.timeout(60_000),
       });

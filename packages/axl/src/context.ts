@@ -88,7 +88,7 @@ import {
   DEFAULT_SCHEMA_OVERSIZED_TOKENS,
 } from './schema-diagnostics.js';
 import type { Provider, ChatOptions, ToolDefinition } from './providers/types.js';
-import { ProviderError } from './providers/errors.js';
+import { ProviderError, isPossiblyBilled } from './providers/errors.js';
 import { firstRichPart } from './providers/rich-input.js';
 import type { ProviderRegistry } from './providers/registry.js';
 import { createScopedProvider } from './providers/scoped-provider.js';
@@ -574,6 +574,9 @@ function describeValue(value: unknown): string {
   }
   return `a value of type ${typeof value}`;
 }
+
+/** Output limit when neither the caller nor the provider names one. */
+const DEFAULT_MAX_TOKENS = 4096;
 
 /** Consecutive cache writes with no reads before the promptCache warning fires. Two
  *  in a row on one context is already a strong signal the prefix is not stable. */
@@ -1610,6 +1613,7 @@ export class WorkflowContext<TInput = unknown> {
                   cache_write_tokens?: number;
                 };
                 modelUri?: string;
+                maxTokens?: number;
                 /** Last completed turn's provider timing, for span attributes. */
                 timing?: CallTiming;
               } = {};
@@ -1722,7 +1726,11 @@ export class WorkflowContext<TInput = unknown> {
                       duration: Date.now() - askStart,
                       promptVersion: agent._config.version,
                       temperature: options?.temperature ?? agent._config.temperature,
-                      maxTokens: options?.maxTokens ?? agent._config.maxTokens ?? 4096,
+                      maxTokens:
+                        usageCapture.maxTokens ??
+                        options?.maxTokens ??
+                        agent._config.maxTokens ??
+                        DEFAULT_MAX_TOKENS,
                       effort: options?.effort ?? agent._config.effort,
                       thinkingBudget: options?.thinkingBudget ?? agent._config.thinkingBudget,
                       includeThoughts: options?.includeThoughts ?? agent._config.includeThoughts,
@@ -1802,6 +1810,7 @@ export class WorkflowContext<TInput = unknown> {
         cache_write_tokens?: number;
       };
       modelUri?: string;
+      maxTokens?: number;
       timing?: CallTiming;
     },
     sessionHistory: ChatMessage[] = normalizeSessionHistory(this.sessionHistory),
@@ -1834,6 +1843,7 @@ export class WorkflowContext<TInput = unknown> {
         cache_write_tokens?: number;
       };
       modelUri?: string;
+      maxTokens?: number;
       timing?: CallTiming;
     },
     sessionHistory: ChatMessage[] = normalizeSessionHistory(this.sessionHistory),
@@ -1960,6 +1970,14 @@ export class WorkflowContext<TInput = unknown> {
     // usage capture for cost/token aggregation, but must never replace the
     // root's effective request URI.
     if (usageCapture) usageCapture.modelUri ??= effectiveModelUri;
+
+    const wireModel = typeof providerOptions?.model === 'string' ? providerOptions.model : model;
+    const maxTokens =
+      options?.maxTokens ??
+      agent._config.maxTokens ??
+      provider.defaultMaxTokens?.(wireModel) ??
+      DEFAULT_MAX_TOKENS;
+    if (usageCapture) usageCapture.maxTokens ??= maxTokens;
 
     if (richRequest) {
       const descriptors = [
@@ -2166,7 +2184,7 @@ export class WorkflowContext<TInput = unknown> {
     // Provider capability diagnostics — once per ask, beside the schema ones and
     // before the turn loop, so a clamp is reported exactly once no matter how
     // many provider round trips the tool loop makes.
-    this.emitProviderDiagnostics(agent, options, { provider, model, providerOptions });
+    this.emitProviderDiagnostics(agent, options, { provider, model: wireModel, providerOptions });
 
     // If this agent was reached via handoff, include the source agent's conversation
     if (handoffMessages && handoffMessages.length > 0) {
@@ -2374,7 +2392,7 @@ export class WorkflowContext<TInput = unknown> {
         accountingModelUri: effectiveModelUri,
         temperature: options?.temperature ?? agent._config.temperature,
         tools: toolDefs.length > 0 ? toolDefs : undefined,
-        maxTokens: options?.maxTokens ?? agent._config.maxTokens ?? 4096,
+        maxTokens,
         effort: options?.effort ?? agent._config.effort,
         thinkingBudget: options?.thinkingBudget ?? agent._config.thinkingBudget,
         includeThoughts: options?.includeThoughts ?? agent._config.includeThoughts,
@@ -2806,7 +2824,8 @@ export class WorkflowContext<TInput = unknown> {
           // be billed even though a non-cooperative provider supplied no
           // usage. Preserve budget honesty by marking the known total as a
           // lower bound rather than presenting an exact $0.
-          ...(callError instanceof StallTimeoutError && requestDispatched
+          ...((callError instanceof StallTimeoutError && requestDispatched) ||
+          isPossiblyBilled(callError)
             ? { unpriced: true }
             : {}),
           duration: Date.now() - turnStart,
@@ -2939,6 +2958,10 @@ export class WorkflowContext<TInput = unknown> {
             reasons,
           },
         });
+      }
+
+      if (response.finishReason === 'length') {
+        this.reportTruncatedOutput(agent, { provider, model: wireModel, maxTokens });
       }
 
       // Snapshot of what we actually sent the provider this turn (excluding the
@@ -3854,9 +3877,43 @@ export class WorkflowContext<TInput = unknown> {
       // asks is one process-level surprise, while a different requested/effective
       // pair is a genuinely new one.
       `effort_clamped\0${ctx.provider.name ?? ''}\0${ctx.model}\0${resolution.requested}\0${resolution.effective}`,
-      `effort '${resolution.requested}' was clamped to '${resolution.effective}' on ` +
-        `${ctx.provider.name ? `${ctx.provider.name} ` : ''}${ctx.model} — ${cause}. ` +
+      // An unset effort's cause already names the model and the effort.
+      (resolution.effective === 'unset'
+        ? ''
+        : `effort '${resolution.requested}' was clamped to '${resolution.effective}' on ` +
+          `${ctx.provider.name ? `${ctx.provider.name} ` : ''}${ctx.model} — `) +
+        `${cause}. ` +
         `A 'provider_diagnostic' event carries the same detail per ask.`,
+      this.config.diagnostics?.silent,
+      'docs/observability.md#provider-diagnostics',
+    );
+  }
+
+  /**
+   * Report a response that stopped at its output limit. The ask still returns
+   * what the model produced (or runs the schema retry), so without this a cut-off
+   * answer looks like a complete one.
+   */
+  private reportTruncatedOutput(
+    agent: Agent,
+    call: { provider: Provider; model: string; maxTokens: number },
+  ): void {
+    const provider = call.provider.name;
+    this.emitEvent({
+      type: 'provider_diagnostic',
+      agent: agent._name,
+      data: {
+        kind: 'output_truncated',
+        ...(provider ? { provider } : {}),
+        model: call.model,
+        maxTokens: call.maxTokens,
+      },
+    });
+    warnDiagnosticOnce(
+      `output_truncated\0${provider ?? ''}\0${call.model}`,
+      `a response from ${provider ? `${provider} ` : ''}${call.model} stopped at its output limit ` +
+        `(maxTokens: ${call.maxTokens}), so its answer is cut off or empty. Raise maxTokens, or lower effort if the model spends its output on ` +
+        `reasoning. A 'provider_diagnostic' event marks each affected call.`,
       this.config.diagnostics?.silent,
       'docs/observability.md#provider-diagnostics',
     );
@@ -4123,6 +4180,7 @@ export class WorkflowContext<TInput = unknown> {
         model: summaryModelUri,
         duration: Date.now() - summaryStart,
         ...(providerError?.timing ? { timing: providerError.timing } : {}),
+        ...(isPossiblyBilled(error) ? { unpriced: true } : {}),
         data: {
           purpose: 'summary',
           response: '',
@@ -5858,6 +5916,7 @@ export class WorkflowContext<TInput = unknown> {
         duration: Date.now() - startedAt,
         ...(partial.cost !== undefined ? { cost: partial.cost } : {}),
         ...(partial.tokens ? { tokens: partial.tokens } : {}),
+        ...(partial.data.pricingStatus === 'unpriced' ? { unpriced: true } : {}),
         data: partial.data,
       });
     };
@@ -5870,7 +5929,10 @@ export class WorkflowContext<TInput = unknown> {
     const safeProviderFailure = (error: unknown, provider: string, model: string) => {
       const details =
         error && typeof error === 'object' ? (error as Record<string, unknown>) : undefined;
-      const accounting = normalizeTranscriptionAccounting(details?.usage, details?.pricingStatus);
+      const accounting = normalizeTranscriptionAccounting(
+        details?.usage,
+        details?.pricingStatus ?? (isPossiblyBilled(error) ? 'unpriced' : undefined),
+      );
       const cleanup = cleanupStatus(details?.cleanupStatus);
       const providerError = error instanceof ProviderError ? error : undefined;
       const diagnostics = providerError

@@ -77,6 +77,7 @@ export function geminiInteractionFinishReason(
 ): FinishReason | undefined {
   if (raw === undefined) return hasFunctionCall ? 'tool_calls' : undefined;
   if (raw === 'completed') return 'stop';
+  if (raw === 'incomplete') return 'length';
   if (raw === 'requires_action' && hasFunctionCall) return 'tool_calls';
   return 'other';
 }

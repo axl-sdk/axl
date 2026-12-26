@@ -5,6 +5,7 @@ import { WorkflowContext } from '../context.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import { agent } from '../agent.js';
 import type { AxlEvent, AxlEventOf, AskOptions } from '../types.js';
+import { LIVE_MODELS } from './live-models.js';
 
 // ---------------------------------------------------------------------------
 // Spec 22 — LIVE-API integration for the structured-output / ctx.ask pipeline.
@@ -42,7 +43,7 @@ function diagnostics(events: AxlEvent[]): AxlEventOf<'schema_diagnostic'>[] {
   return events.filter((e): e is AxlEventOf<'schema_diagnostic'> => e.type === 'schema_diagnostic');
 }
 
-const tiny: AskOptions<unknown> = { maxTokens: 400, temperature: 0, retries: 2 };
+const tiny: AskOptions<unknown> = { maxTokens: 1024, retries: 2 };
 
 const Sentiment = z.object({
   sentiment: z.enum(['positive', 'negative', 'neutral']),
@@ -56,14 +57,14 @@ type Tier = 'schema' | 'downgraded' | 'lossy' | 'unsupported';
 // disagrees (e.g. a 400 on json_schema, or a diagnostic that shouldn't fire),
 // the test fails — which is exactly how the Groq per-model bug was caught.
 const MATRIX: Array<{ key: string; uri: string; tier: Tier }> = [
-  { key: 'OPENAI_API_KEY', uri: 'openai:gpt-4.1-nano', tier: 'schema' },
-  { key: 'ANTHROPIC_API_KEY', uri: 'anthropic:claude-haiku-4-5', tier: 'unsupported' },
-  { key: 'GOOGLE_API_KEY', uri: 'google:gemini-3.5-flash-lite', tier: 'lossy' },
+  { key: 'OPENAI_API_KEY', uri: `openai:${LIVE_MODELS.openai}`, tier: 'schema' },
+  { key: 'ANTHROPIC_API_KEY', uri: `anthropic:${LIVE_MODELS.anthropic}`, tier: 'unsupported' },
+  { key: 'GOOGLE_API_KEY', uri: `google:${LIVE_MODELS.gemini}`, tier: 'lossy' },
   { key: 'DEEPSEEK_API_KEY', uri: 'deepseek:deepseek-v4-flash', tier: 'downgraded' },
-  { key: 'GROQ_API_KEY', uri: 'groq:llama-3.1-8b-instant', tier: 'downgraded' },
+  { key: 'GROQ_API_KEY', uri: 'groq:qwen/qwen3.8-27b', tier: 'downgraded' },
   { key: 'GROQ_API_KEY', uri: 'groq:openai/gpt-oss-20b', tier: 'schema' },
   { key: 'MISTRAL_API_KEY', uri: 'mistral:mistral-small-latest', tier: 'schema' },
-  { key: 'OPENROUTER_API_KEY', uri: 'openrouter:openai/gpt-4o-mini', tier: 'schema' },
+  { key: 'OPENROUTER_API_KEY', uri: `openrouter:${LIVE_MODELS.openrouter}`, tier: 'schema' },
   { key: 'XAI_API_KEY', uri: 'xai:grok-4.20', tier: 'schema' },
 ];
 
@@ -120,7 +121,11 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('spec22 live: $ref-hoisted union pr
 
   it('a real model follows the $ref/$defs indirection and emits the requested arm', async () => {
     const { ctx } = ctxLive();
-    const a = agent({ name: 'u', model: 'openai:gpt-4.1-nano', system: 'Output structured data.' });
+    const a = agent({
+      name: 'u',
+      model: `openai:${LIVE_MODELS.openai}`,
+      system: 'Output structured data.',
+    });
     const r = await ctx.ask(a, 'Produce a REFUND record: refunded 50 USD, fee 5 USD.', {
       ...tiny,
       schema: Union,
@@ -138,7 +143,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('spec22 live: $ref-hoisted union pr
 describe.skipIf(!process.env.OPENAI_API_KEY)(
   'spec22 live: .transform() input-side rendering',
   () => {
-    const uri = 'openai:gpt-4.1-nano';
+    const uri = `openai:${LIVE_MODELS.openai}`;
     const Contact = z
       .object({ name: z.string(), email: z.string() })
       .transform((c) => ({ ...c, domain: c.email.split('@')[1] ?? '' }));
@@ -167,7 +172,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)(
 // ── schemaPrompt modes end-to-end ───────────────────────────────────────────
 
 describe.skipIf(!process.env.OPENAI_API_KEY)('spec22 live: schemaPrompt modes', () => {
-  const uri = 'openai:gpt-4.1-nano';
+  const uri = `openai:${LIVE_MODELS.openai}`;
 
   it("'none' — parse gate enforced with zero appended schema text", async () => {
     const { ctx, events } = ctxLive();

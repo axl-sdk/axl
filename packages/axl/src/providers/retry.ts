@@ -9,7 +9,7 @@ import type { RateLimiter } from './rate-limiter.js';
 import { pauseAskClocks } from '../ask-clock.js';
 import { ScopeGovernor } from './governor-pool.js';
 import { classifySafely } from './quota.js';
-import { buildProviderError, parseRetryAfter } from './errors.js';
+import { buildProviderError, markPossiblyBilled, parseRetryAfter } from './errors.js';
 
 /**
  * TRANSPORT auto-retry set. Deliberately NARROW ({429, 503, 529}) — these are
@@ -228,9 +228,25 @@ function isAbortError(err: unknown, signal?: AbortSignal): boolean {
 }
 
 /**
+ * Whether Node's `fetch` gave up waiting for response headers (undici's
+ * `headersTimeout`, five minutes unless the app installs its own dispatcher).
+ * The request was delivered, so unlike a refused or reset connection the
+ * provider may still be generating, and billing, the answer.
+ */
+function isHeadersTimeout(err: unknown): boolean {
+  const code = (value: unknown): unknown =>
+    typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined;
+  const cause = err instanceof Error ? err.cause : undefined;
+  return [code(err), code(cause)].includes('UND_ERR_HEADERS_TIMEOUT');
+}
+
+/**
  * Wrapper around fetch that retries on rate-limit and transient server errors
  * (429, 503, 529) with exponential backoff and jitter.
  * Returns the response as-is for non-retryable errors or after exhausting retries.
+ *
+ * A response-header timeout is never retried: the provider received the request
+ * and may bill for it, so sending it again could multiply the cost of one call.
  *
  * **Waits.** The k-th retry on a budget waits `BASE_DELAY_MS × 2^k` (1 s, 2 s,
  * 4 s, …), lengthened by a longer `Retry-After` / `retry-after-ms`, never
@@ -384,6 +400,19 @@ export async function fetchWithRetry(
         // hangup). A user/budget abort must NEVER become a ProviderError —
         // propagate it verbatim.
         if (isAbortError(err, signal)) throw err;
+        if (isHeadersTimeout(err)) {
+          throw markPossiblyBilled(
+            buildProviderError({
+              provider,
+              status: 0,
+              message:
+                `${provider} sent no response before Node's response-header timeout (five minutes ` +
+                `by default). Axl did not send the request again, because the provider may still ` +
+                `be working on it and may bill for it. If this was a long answer, use streaming ` +
+                `or lower the effort.`,
+            }),
+          );
+        }
         // Otherwise treat as a retryable transport failure on the transient
         // budget, and on exhaustion normalize to a ProviderError{ status: 0 }
         // (retryable via isRetryableStatus).

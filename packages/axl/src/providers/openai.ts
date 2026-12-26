@@ -89,6 +89,27 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
 });
 
 /**
+ * Rates for GPT-5.6 and later, in USD per million tokens. OpenAI publishes the
+ * same multipliers for all of them: cache writes cost 1.25x input for 30 minutes
+ * and 2.5x for 12 hours, and long prompts cost 2x input and 1.5x output. Write a
+ * row out in full if a model ever departs from that.
+ */
+function cacheWriteEra(
+  input: number,
+  cachedInput: number,
+  output: number,
+): Pick<DirectOpenAIModel, 'short' | 'long' | 'contextBoundary'> {
+  const short = {
+    input: input / M,
+    cachedInput: cachedInput / M,
+    cacheWrite: (input * 1.25) / M,
+    cacheWrite12h: (input * 2.5) / M,
+    output: output / M,
+  };
+  return { short, long: withLongContext(short), contextBoundary: LONG_CONTEXT_BOUNDARY };
+}
+
+/**
  * Direct OpenAI Standard text pricing, per token. Reviewed 2026-09-03 against
  * https://developers.openai.com/api/docs/pricing. Promotional rates are recorded
  * at their current value, never as a forward-dated transition: an announced
@@ -100,210 +121,23 @@ const withLongContext = (short: OpenAIRates): DirectOpenAIModel['long'] => ({
  * never inherit an alias price.
  */
 const DIRECT_OPENAI_CATALOG: readonly DirectOpenAIModel[] = [
-  // The 6.1 Terra, 6.2 and 6.3 rows were read on 2026-12-24.
-  {
-    aliases: ['gpt-6.3-astra'],
-    short: {
-      input: 8 / M,
-      cachedInput: 0.4 / M,
-      cacheWrite: 10 / M,
-      cacheWrite12h: 20 / M,
-      output: 40 / M,
-    },
-    long: {
-      input: 16 / M,
-      cachedInput: 0.8 / M,
-      cacheWrite: 20 / M,
-      cacheWrite12h: 40 / M,
-      output: 60 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6.2-astra'],
-    short: {
-      input: 8 / M,
-      cachedInput: 0.4 / M,
-      cacheWrite: 10 / M,
-      cacheWrite12h: 20 / M,
-      output: 40 / M,
-    },
-    long: {
-      input: 16 / M,
-      cachedInput: 0.8 / M,
-      cacheWrite: 20 / M,
-      cacheWrite12h: 40 / M,
-      output: 60 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6.2-sol'],
-    short: {
-      input: 2 / M,
-      cachedInput: 0.1 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 10 / M,
-    },
-    long: {
-      input: 4 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 5 / M,
-      cacheWrite12h: 10 / M,
-      output: 15 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6.1-terra'],
-    short: {
-      input: 1 / M,
-      cachedInput: 0.05 / M,
-      cacheWrite: 1.25 / M,
-      cacheWrite12h: 2.5 / M,
-      output: 5 / M,
-    },
-    long: {
-      input: 2 / M,
-      cachedInput: 0.1 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 7.5 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6-astra'],
-    short: {
-      input: 10 / M,
-      cachedInput: 1 / M,
-      cacheWrite: 12.5 / M,
-      cacheWrite12h: 25 / M,
-      output: 50 / M,
-    },
-    long: {
-      input: 20 / M,
-      cachedInput: 2 / M,
-      cacheWrite: 25 / M,
-      cacheWrite12h: 50 / M,
-      output: 75 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6.1-sol'],
-    // Rechecked 2026-10-15 against https://developers.openai.com/api/docs/pricing.
-    short: {
-      input: 2 / M,
-      cachedInput: 0.1 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 10 / M,
-    },
-    long: {
-      input: 4 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 5 / M,
-      cacheWrite12h: 10 / M,
-      output: 15 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6-sol'],
-    short: {
-      input: 2 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 10 / M,
-    },
-    long: {
-      input: 4 / M,
-      cachedInput: 0.4 / M,
-      cacheWrite: 5 / M,
-      cacheWrite12h: 10 / M,
-      output: 15 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-6-luna'],
-    short: {
-      input: 0.1 / M,
-      cachedInput: 0.01 / M,
-      cacheWrite: 0.125 / M,
-      cacheWrite12h: 0.25 / M,
-      output: 0.5 / M,
-    },
-    long: {
-      input: 0.2 / M,
-      cachedInput: 0.02 / M,
-      cacheWrite: 0.25 / M,
-      cacheWrite12h: 0.5 / M,
-      output: 0.75 / M,
-    },
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
+  // The 6.1 Terra, 6.2, 6.3 and 5.6 Sol rows were read on 2026-12-24.
+  { aliases: ['gpt-6.3-astra'], ...cacheWriteEra(8, 0.4, 40) },
+  { aliases: ['gpt-6.2-astra'], ...cacheWriteEra(8, 0.4, 40) },
+  { aliases: ['gpt-6.2-sol'], ...cacheWriteEra(2, 0.1, 10) },
+  { aliases: ['gpt-6.1-terra'], ...cacheWriteEra(1, 0.05, 5) },
+  { aliases: ['gpt-6-astra'], ...cacheWriteEra(10, 1, 50) },
+  // Rechecked 2026-10-15.
+  { aliases: ['gpt-6.1-sol'], ...cacheWriteEra(2, 0.1, 10) },
+  { aliases: ['gpt-6-sol'], ...cacheWriteEra(2, 0.2, 10) },
+  { aliases: ['gpt-6-luna'], ...cacheWriteEra(0.1, 0.01, 0.5) },
   {
     aliases: ['gpt-5.6', 'gpt-5.6-sol'],
     snapshotBase: 'gpt-5.6-sol',
-    // The launch promotion ended. Rechecked 2026-12-24.
-    short: {
-      input: 5 / M,
-      cachedInput: 0.5 / M,
-      cacheWrite: 6.25 / M,
-      cacheWrite12h: 12.5 / M,
-      output: 30 / M,
-    },
-    long: withLongContext({
-      input: 5 / M,
-      cachedInput: 0.5 / M,
-      cacheWrite: 6.25 / M,
-      cacheWrite12h: 12.5 / M,
-      output: 30 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
+    ...cacheWriteEra(5, 0.5, 30),
   },
-  {
-    aliases: ['gpt-5.6-terra'],
-    snapshotBase: 'gpt-5.6-terra',
-    short: {
-      input: 2 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 12 / M,
-    },
-    long: withLongContext({
-      input: 2 / M,
-      cachedInput: 0.2 / M,
-      cacheWrite: 2.5 / M,
-      cacheWrite12h: 5 / M,
-      output: 12 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
-  {
-    aliases: ['gpt-5.6-luna'],
-    snapshotBase: 'gpt-5.6-luna',
-    short: {
-      input: 0.2 / M,
-      cachedInput: 0.02 / M,
-      cacheWrite: 0.25 / M,
-      cacheWrite12h: 0.5 / M,
-      output: 1.2 / M,
-    },
-    long: withLongContext({
-      input: 0.2 / M,
-      cachedInput: 0.02 / M,
-      cacheWrite: 0.25 / M,
-      cacheWrite12h: 0.5 / M,
-      output: 1.2 / M,
-    }),
-    contextBoundary: LONG_CONTEXT_BOUNDARY,
-  },
+  { aliases: ['gpt-5.6-terra'], snapshotBase: 'gpt-5.6-terra', ...cacheWriteEra(2, 0.2, 12) },
+  { aliases: ['gpt-5.6-luna'], snapshotBase: 'gpt-5.6-luna', ...cacheWriteEra(0.2, 0.02, 1.2) },
   // Audio-capable models. Audio rates reviewed 2026-09-08 against
   // https://developers.openai.com/api/docs/pricing (no version stamp on the
   // page): `gpt-audio-1.5` and `gpt-audio` both list Text $2.50 in / $10.00

@@ -1562,8 +1562,8 @@ describe('OpenAIProvider.effortResolution', () => {
   });
 
   it.each([
-    ['chat', new OpenAIProvider()],
-    ['responses', new OpenAIResponsesProvider()],
+    ['chat', new OpenAIProvider({ apiKey: 'test' })],
+    ['responses', new OpenAIResponsesProvider({ apiKey: 'test' })],
   ])('reports an effort that %s drops for a model it does not recognize', (_name, provider) => {
     expect(provider.effortResolution({ model: 'gpt-7-nova', effort: 'high' })).toMatchObject({
       requested: 'high',

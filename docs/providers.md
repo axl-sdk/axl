@@ -403,6 +403,10 @@ google:gemini-3-flash-preview        # Flash preview; Google recommends a newer 
 google:gemini-2.5-flash-lite         # Previous gen (cheapest)
 ```
 
+Gemini 4 and Helium always think, and thinking counts toward `maxTokens`. Their default is
+16,384, because 4,096 is often used up before the answer starts. When a limit is reached, the
+ask returns what was written and Axl [reports it](observability.md#provider-diagnostics).
+
 Google answers some older IDs with a newer model. Axl prices the call by the model that
 answered, which is also in `responseModel`.
 
@@ -667,7 +671,7 @@ name), or rely on its env vars. Most presets read `<PRESET>_API_KEY` and
 | `openrouter` | `https://openrouter.ai/api/v1` | Bearer | `reasoning` object (effort/budget); captures `reasoning_details` | **provider-reported** (`usage.cost`, USD) |
 | `azure` | *your resource* (`AZURE_OPENAI_BASE_URL`) | `api-key` header | reuses OpenAI (o-series/GPT-5) | unknown (deployment billing is not inferred) |
 | `xai` | `https://api.x.ai/v1` | Bearer | exact Grok 4.3/4.5/4.20 Chat capabilities | **provider-reported** usage ticks |
-| `deepseek` | `https://api.deepseek.com/v1` | Bearer | captures `reasoning_content`, round-trips on tool turns; no `json_schema` | exact V4 table; cache-hit/miss split — **currently unpriced in practice**, see below |
+| `deepseek` | `https://api.deepseek.com/v1` | Bearer | captures `reasoning_content`, round-trips on tool turns; no `json_schema` | exact current-model table with peak hours; cache-hit/miss split |
 | `mistral` | `https://api.mistral.ai/v1` | Bearer | `reasoning_effort` on supported families only | exact current-model table |
 | `groq` | `https://api.groq.com/openai/v1` | Bearer | `reasoning_effort` on reasoning families only | exact current-model table |
 | `bedrock` | *your region* (`BEDROCK_BASE_URL`) | Bearer (`AWS_BEARER_TOKEN_BEDROCK`) | `reasoning_effort` for gpt-oss | unknown |
@@ -686,13 +690,10 @@ Notes & caveats:
   explicit `$0`. Unknown models, Azure deployments, non-representable tiers, and unsupported
   billing modifiers return `undefined` (**unknown**, never a misleading `$0`). Built-in tables
   match exact IDs; custom profile tables retain prefix matching unless `match: 'exact'` is set.
-- **Known gap: DeepSeek calls are currently unpriced.** Axl prices a call by the model ID the
-  response reports. A request for `deepseek-v4-flash` comes back reporting `deepseek-flash`
-  (observed live 2026-09-17), which the exact-match table has no row for, so the call carries
-  usage but **no cost**: `unpriced` / `unpriced_model`, with `knownCost` a lower bound. Because
-  unpriced spend is reported but not enforceable, a `ctx.budget()` limit or an
-  `AdmissionController` **will not stop DeepSeek spend**. `deepseek-v4-pro` has not been
-  checked live. Fix tracked in [ROADMAP](../ROADMAP.md#pricing-coverage-gaps).
+- **DeepSeek costs twice as much at peak hours** (01:00–04:00 and 06:00–10:00 UTC, Monday to
+  Friday), and Axl prices that in. Chinese public holidays are off-peak, but Axl doesn't know
+  them, so peak-hour calls on those days show twice their real cost.
+- **Groq cached input is priced as ordinary input**, because Groq publishes no cached price.
 - **Capability is per-model on marketplaces** (OpenRouter/Groq): one model supports
   strict `json_schema` and the next doesn't. Profile flags are sensible defaults; use
   [`providerOptions`](#provideroptions) for per-call overrides.
@@ -1294,7 +1295,7 @@ const solution = await ctx.ask(reasoner, problem, { effort: 'low' });
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `temperature` | provider default | Controls randomness (0.0–2.0) on models that accept sampling. Dropped automatically where the model rejects it: OpenAI reasoning models while reasoning (GPT-6 unless effort is `none`, GPT-5.6 on Responses always), Claude 5.x and Opus 4.7/4.8, Gemini 4, Helium, 3.5 Flash-Lite and 3.6 Flash, and Claude 4.6 while thinking. See each provider section for details. |
-| `maxTokens` | `4096`; `16384` on Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 | Maximum output tokens per call, reasoning included. |
+| `maxTokens` | `4096`; `16384` on Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2, Gemini 4 and Helium | Maximum output tokens per call, reasoning included. |
 | `effort` | — | Unified effort level controlling reasoning depth across all providers (see below). |
 | `thinkingBudget` | — | Explicit thinking token budget (advanced). Overrides effort-based allocation. `0` disables thinking only where the model permits it; always-on Claude models use adaptive thinking at `low`, and Sonnet 5.5 / Haiku 5.5 keep adaptive thinking above effort `high`. |
 | `includeThoughts` | — | Return reasoning summaries in responses. Supported on OpenAI Responses API and Gemini. No-op on Anthropic. |
@@ -1380,7 +1381,7 @@ agent({ model: 'google:gemini-helium', effort: 'high', includeThoughts: true });
 
 ◆ These presets don't accept an explicit token budget, and (unlike OpenAI) Axl does **not** translate `thinkingBudget` to a nearest effort for them — it is a no-op. Use `effort`, or `providerOptions` for provider-native budget params.
 
-⊕ DeepSeek reasoning is determined by the exact V4 model choice; `effort` is a no-op. Captured reasoning round-trips on tool-call turns.
+⊕ DeepSeek models think by default; `effort` is a no-op. Captured reasoning round-trips on tool-call turns.
 
 ⊗ Reasoning on self-hosted runtimes is configured at the server (launch flags / `chat_template_kwargs`), so `effort` is generally a no-op; inline `<think>` output is captured.
 
@@ -1785,7 +1786,7 @@ the corresponding wire fields are present. The normalized finish reasons are
 | OpenAI Responses: `status` and `incomplete_details.reason` | `completed` → `stop`, or `tool_calls` when this response actually contains a function call; `incomplete` with `max_output_tokens` → `length`, with `content_filter` → `content_filter`; other reported statuses or reasons → `other` |
 | Anthropic: `stop_reason` | `end_turn` and `stop_sequence` → `stop`; `max_tokens` → `length`; `tool_use` → `tool_calls`; `refusal` → `refusal`; other values → `other` |
 | Gemini `generateContent`: candidate `finishReason` | `STOP` → `stop`, or `tool_calls` when the candidate contains a function call; `MAX_TOKENS` → `length`. The existing error path still rejects other terminal candidate reasons |
-| Gemini Interactions: terminal `status` | `completed` → `stop`; `requires_action` with a function-call step → `tool_calls`. Streaming accepts both `interaction.completed` and `interaction.requires_action` terminal events. Other terminal statuses retain the existing error behavior |
+| Gemini Interactions: terminal `status` | `completed` → `stop`; `requires_action` with a function-call step → `tool_calls`; `incomplete` → `length`. Streaming accepts both `interaction.completed` and `interaction.requires_action` terminal events. Other terminal statuses retain the existing error behavior |
 
 `rawFinishReason` preserves the reported vendor reason or status (for example,
 `STOP`, `end_turn`, `completed`, or `max_output_tokens`). For Responses streams,

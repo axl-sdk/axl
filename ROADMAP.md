@@ -117,16 +117,9 @@
 
 #### Pricing coverage gaps
 
-Live verification on 2026-09-17 found two kinds of spend that Axl records but cannot price.
-The run is correctly flagged `incomplete` / `unpriced_model`, but a budget cannot stop spend
-it cannot price. Both are documented as known gaps in the provider docs.
+Axl records this spend but cannot price it. The run is correctly flagged `incomplete` /
+`unpriced_model`, but a budget cannot stop spend it cannot price.
 
-- **DeepSeek model ID alias.** A request for `deepseek-v4-flash` comes back reporting
-  `deepseek-flash`, and the exact-match V4 table has no row for it, so DeepSeek calls go
-  unpriced. Before changing anything: confirm current DeepSeek pricing and aliases, then decide
-  whether to add the alias to the table or fall back to the requested ID when the reported ID
-  is unknown. The fallback is broader, but it could misprice a call the provider served on a
-  different model. See [providers — known gap](docs/providers.md#openai-compatible-providers--presets).
 - **Built-in transcription pricing.** `openai-transcription:gpt-transcribe` and
   the `gemini-transcription:` models report usage without cost. Decide whether to
   price them from published per-minute / per-token rates, and keep `unpriced` wherever a rate

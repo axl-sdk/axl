@@ -198,7 +198,7 @@ import { AxlTestRuntime, MockProvider } from '@axlsdk/testing';
 import { agent, workflow } from '@axlsdk/axl';
 import { z } from 'zod';
 
-const myAgent = agent({ model: 'openai-responses:gpt-6-sol', system: 'extract' });
+const myAgent = agent({ model: 'openai-responses:gpt-6.2-sol', system: 'extract' });
 
 const provider = MockProvider.sequence([
   { content: '{"v":3}', chunks: ['{"v":', '3', '}'] },
@@ -644,7 +644,7 @@ The CLI prints a `mean/p95` pair for the two model-comparison figures and a mean
 
 ```
   Timing        1.20s     1.10s     1.90s
-    openai-responses:gpt-6-sol  wire 412ms/980ms · first token 180ms/410ms · queued 38ms · retries 0ms  (48 calls, mean/p95 per call)
+    openai-responses:gpt-6.2-sol  wire 412ms/980ms · first token 180ms/410ms · queued 38ms · retries 0ms  (48 calls, mean/p95 per call)
 ```
 
 `item.timing` stays the compact per-item **sums** so a persisted eval artifact does not grow with call count. `summary.modelTiming` is not derived from it — the raw per-call blocks are pooled while the run is in memory, which is what makes its percentiles real per-call percentiles. A consumer holding only a saved artifact can recover totals from `item.timing`, but not the distribution.

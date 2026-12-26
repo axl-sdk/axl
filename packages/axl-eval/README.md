@@ -239,7 +239,7 @@ For reasoning-capable judge models (GPT-6, Claude 5.x, Gemini 3.x), `effort` is 
 const carefulJudge = llmScorer({
   name: 'careful',
   description: 'Reasoning-grade quality judge',
-  model: 'openai-responses:gpt-6-sol',
+  model: 'openai-responses:gpt-6.2-sol',
   system: 'Rate output quality and explain your reasoning.',
   effort: 'high',              // huge calibration improvement on reasoning models
   maxTokens: 1024,             // cap chatty judges to control spend
@@ -346,7 +346,7 @@ import { AxlRuntime, workflow, agent } from '@axlsdk/axl';
 import { dataset, scorer } from '@axlsdk/eval';
 import { z } from 'zod';
 
-const qaAgent = agent({ name: 'qa', model: 'openai-responses:gpt-6-sol', system: 'Answer questions.' });
+const qaAgent = agent({ name: 'qa', model: 'openai-responses:gpt-6.2-sol', system: 'Answer questions.' });
 const qaWorkflow = workflow({
   name: 'qa-workflow',
   input: z.object({ question: z.string() }),
@@ -473,8 +473,8 @@ console.log(results.unpriced);                            // true when that tota
 console.log(results.accounting.completeness);             // 'complete' | 'incomplete' | 'unverified'
 console.log(results.accounting.breakdown);                // { generation, judging, external }
 console.log(results.summary.coverage.items);              // { completed, failed, cancelled, budget_skipped, budget_interrupted }
-console.log(results.metadata.models);                    // ["openai-responses:gpt-6-sol"] (sorted by usage)
-console.log(results.metadata.modelCounts);               // { "openai-responses:gpt-6-sol": 48, "openai-responses:gpt-6-luna": 2 } (total LLM calls per model)
+console.log(results.metadata.models);                    // ["openai-responses:gpt-6.2-sol"] (sorted by usage)
+console.log(results.metadata.modelCounts);               // { "openai-responses:gpt-6.2-sol": 48, "openai-responses:gpt-6-luna": 2 } (total LLM calls per model)
 
 // ── Per-item inspection ──────────────────────────────
 for (const item of results.items) {
@@ -487,7 +487,7 @@ for (const item of results.items) {
   console.log(item.scorerCost);                          // total scorer cost for this item
 
   // Execution metadata (models, tokens, agent calls — captured by AxlRuntime)
-  console.log(item.metadata?.models);                    // ["openai-responses:gpt-6-sol"]
+  console.log(item.metadata?.models);                    // ["openai-responses:gpt-6.2-sol"]
   console.log(item.metadata?.tokens);                    // { input: 150, output: 320, reasoning: 0 }
   console.log(item.metadata?.agentCalls);                // 1
 

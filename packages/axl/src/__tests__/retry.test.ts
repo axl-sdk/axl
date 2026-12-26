@@ -80,6 +80,21 @@ describe('fetchWithRetry', () => {
       expect(isPossiblyBilled(failure)).toBe(true);
     });
 
+    it('frees its rate-limit slot', async () => {
+      const governor = new RateLimiter({ maxConcurrent: 1 });
+      globalThis.fetch = vi
+        .fn()
+        .mockRejectedValueOnce(headersTimeout())
+        .mockResolvedValueOnce(new Response('ok')) as any;
+      await expect(
+        fetchWithRetry('https://example.com', undefined, { governor }),
+      ).rejects.toThrow();
+      // Would hang if the timed-out call still held the only slot.
+      await expect(
+        fetchWithRetry('https://example.com', undefined, { governor }),
+      ).resolves.toBeDefined();
+    });
+
     it('stops after a timeout that follows an ordinary retry', async () => {
       globalThis.fetch = vi
         .fn()

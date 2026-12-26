@@ -372,6 +372,31 @@ describe('provider_diagnostic — output_truncated', () => {
     expect(diagnostics(events).map((d) => d.data.kind)).toEqual(['output_truncated']);
   });
 
+  it('reports only the cut-off call of a tool loop', async () => {
+    const lookup = tool({
+      name: 'lookup',
+      description: 'd',
+      input: z.object({}),
+      handler: () => 'found',
+    });
+    const call = {
+      id: 'c1',
+      type: 'function' as const,
+      function: { name: 'lookup', arguments: '{}' },
+    };
+    const { ctx, events } = makeCtx({
+      script: [
+        { content: '', tool_calls: [call], finishReason: 'tool_calls' },
+        { content: 'par', finishReason: 'length' },
+      ],
+    });
+    const looping = agent({ model: 'test:model-x', system: 's', tools: [lookup] });
+    await expect(ctx.ask(looping, 'hi')).resolves.toBe('par');
+
+    const order = events.map((e) => e.type).filter((t) => /agent_call_end|diagnostic/.test(t));
+    expect(order).toEqual(['agent_call_end', 'provider_diagnostic', 'agent_call_end']);
+  });
+
   it('reports each affected call of a schema retry, and warns once', async () => {
     const { ctx, events } = makeCtx({
       script: [

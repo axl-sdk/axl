@@ -132,9 +132,11 @@ describe('TraceEventList', () => {
       },
       'Effort clamped: max → xhigh',
     ],
-  ])('describes %s in the trace', async (_name, data, text) => {
+  ])('describes %s in the row and when expanded', async (_name, data, text) => {
     render(<TraceEventList events={[makeEvent({ type: 'provider_diagnostic', data })]} />);
-    await userEvent.click(screen.getByRole('button', { name: /provider_diagnostic/ }));
+    const row = screen.getByRole('button', { name: /provider_diagnostic/ });
+    expect(row).toHaveTextContent(text);
+    await userEvent.click(row);
     expect(
       screen.getByText((_, node) => node?.tagName === 'P' && node.textContent === text),
     ).toBeInTheDocument();
@@ -164,13 +166,12 @@ describe('TraceEventList', () => {
         ]}
       />,
     );
-    await userEvent.click(screen.getByRole('button', { name: /provider_diagnostic/ }));
-    expect(screen.getByText(/7 thinking blocks dropped/)).toBeInTheDocument();
-    expect(screen.getByText(/2 removed by context summary/)).toBeInTheDocument();
-    expect(screen.getByText(/1 prefix mismatch/)).toBeInTheDocument();
-    expect(screen.getByText(/1 organization mismatch/)).toBeInTheDocument();
-    expect(screen.getByText(/1 end-user mismatch/)).toBeInTheDocument();
-    expect(screen.getByText(/1 other reason/)).toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /provider_diagnostic/ });
+    await userEvent.click(row);
+    expect(row).toHaveTextContent(
+      'Reasoning context reset: 7 reasoning blocks dropped · 1 prefix mismatch · 1 model mismatch · ' +
+        '1 organization mismatch · 1 end-user mismatch · 2 removed by context summary · 1 other reason',
+    );
     expect(screen.queryByText(/secret-provider-path/)).not.toBeInTheDocument();
   });
 

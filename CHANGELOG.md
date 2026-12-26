@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Studio shows provider diagnostics without expanding the row.** The trace list says, for example, `Answer cut off: claude-opus-5-6 reached its output limit`, and highlights cut-off answers.
 - **Gemini effort messages name the model.** The `cause` on an `effort_clamped` diagnostic says, for example, `gemini-3.8-flash cannot disable thinking` instead of `Gemini 3.x models cannot disable thinking`.
 
 ### Fixed

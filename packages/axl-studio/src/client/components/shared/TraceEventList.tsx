@@ -583,54 +583,49 @@ function GenericBody({ event }: { event: HistoricalAxlEvent }) {
   );
 }
 
-/** Render only the normalized diagnostic fields, including for older stored traces. */
-function ProviderDiagnosticBody({ event }: { event: HistoricalAxlEvent }) {
-  if (event.schemaVersion !== 2 || event.type !== 'provider_diagnostic') return null;
+const REASONING_RESET_REASONS = [
+  ['prefix_binding_mismatch', 'prefix mismatch'],
+  ['model_binding_mismatch', 'model mismatch'],
+  ['organization_binding_mismatch', 'organization mismatch'],
+  ['end_user_binding_mismatch', 'end-user mismatch'],
+  ['client_prefix_rewrite', 'removed by context summary'],
+  ['other', 'other reason'],
+] as const;
+
+/** One line from the normalized diagnostic fields only, including for older stored traces. */
+function summarizeProviderDiagnostic(
+  event: HistoricalAxlEvent,
+): { label: string; detail: string } | undefined {
+  if (event.schemaVersion !== 2 || event.type !== 'provider_diagnostic') return undefined;
   const diagnostic = event.data;
   if (diagnostic.kind === 'reasoning_context_reset') {
-    return (
-      <p className="text-xs">
-        <strong>Reasoning context reset:</strong> {diagnostic.droppedBlocks} thinking block
-        {diagnostic.droppedBlocks === 1 ? '' : 's'} dropped
-        {diagnostic.reasons.prefix_binding_mismatch
-          ? ` · ${diagnostic.reasons.prefix_binding_mismatch} prefix mismatch`
-          : ''}
-        {diagnostic.reasons.model_binding_mismatch
-          ? ` · ${diagnostic.reasons.model_binding_mismatch} model mismatch`
-          : ''}
-        {diagnostic.reasons.organization_binding_mismatch
-          ? ` · ${diagnostic.reasons.organization_binding_mismatch} organization mismatch`
-          : ''}
-        {diagnostic.reasons.end_user_binding_mismatch
-          ? ` · ${diagnostic.reasons.end_user_binding_mismatch} end-user mismatch`
-          : ''}
-        {diagnostic.reasons.client_prefix_rewrite
-          ? ` · ${diagnostic.reasons.client_prefix_rewrite} removed by context summary`
-          : ''}
-        {diagnostic.reasons.other ? ` · ${diagnostic.reasons.other} other reason` : ''}
-      </p>
-    );
+    const { droppedBlocks, reasons } = diagnostic;
+    return {
+      label: 'Reasoning context reset:',
+      detail: [
+        `${droppedBlocks} reasoning block${droppedBlocks === 1 ? '' : 's'} dropped`,
+        ...REASONING_RESET_REASONS.flatMap(([key, text]) =>
+          reasons[key] ? [`${reasons[key]} ${text}`] : [],
+        ),
+      ].join(' · '),
+    };
   }
   if (diagnostic.kind === 'output_truncated') {
-    return (
-      <p className="text-xs">
-        <strong>Answer cut off:</strong> {diagnostic.model} reached its output limit · maxTokens{' '}
-        {diagnostic.maxTokens.toLocaleString()}
-      </p>
-    );
+    return {
+      label: 'Answer cut off:',
+      detail: `${diagnostic.model} reached its output limit · maxTokens ${diagnostic.maxTokens.toLocaleString()}`,
+    };
   }
   if (diagnostic.effective === 'unset') {
-    return (
-      <p className="text-xs">
-        <strong>Effort not sent:</strong> {diagnostic.requested} had no effect on {diagnostic.model}
-      </p>
-    );
+    return {
+      label: 'Effort not sent:',
+      detail: `${diagnostic.requested} had no effect on ${diagnostic.model}`,
+    };
   }
-  return (
-    <p className="text-xs">
-      <strong>Effort clamped:</strong> {diagnostic.requested} → {diagnostic.effective}
-    </p>
-  );
+  return {
+    label: 'Effort clamped:',
+    detail: `${diagnostic.requested} → ${diagnostic.effective}`,
+  };
 }
 
 // ── Event row + body ────────────────────────────────────────────────
@@ -658,6 +653,11 @@ function TraceEventRow({
   const isGateEvent =
     event.type === 'guardrail' || event.type === 'schema_check' || event.type === 'validate';
   const gateFailed = isGateEvent && (gate?.valid === false || gate?.blocked === true);
+  const diagnostic = summarizeProviderDiagnostic(event);
+  const answerCutOff =
+    event.schemaVersion === 2 &&
+    event.type === 'provider_diagnostic' &&
+    event.data.kind === 'output_truncated';
   // `done` and `error` synthesize `step: Number.MAX_SAFE_INTEGER` as a
   // "sort last" sentinel. Rendering the literal value blows past the
   // step column and collides with the label. Treat it as "no step".
@@ -670,7 +670,7 @@ function TraceEventRow({
         onClick={onToggle}
         className={cn(
           'w-full flex items-center gap-2 px-3 py-1.5 text-xs rounded-xl cursor-pointer hover:bg-[hsl(var(--accent))] text-left',
-          isRetry || gateFailed
+          isRetry || gateFailed || answerCutOff
             ? 'bg-amber-100/60 dark:bg-amber-950/30 ring-1 ring-amber-400/40'
             : 'bg-[hsl(var(--secondary))]',
         )}
@@ -731,17 +731,23 @@ function TraceEventRow({
         {'tool' in event && event.tool && (
           <span className="text-purple-600 dark:text-purple-400 w-28 truncate">{event.tool}</span>
         )}
-        <div className="flex-1 h-3 bg-[hsl(var(--background))] rounded overflow-hidden">
-          {event.duration != null && event.duration > 0 && (
-            <div
-              className={`h-full rounded ${getEventColor(event)}`}
-              style={{
-                width: `${Math.max((event.duration / maxDuration) * 100, 2)}%`,
-                opacity: 0.7,
-              }}
-            />
-          )}
-        </div>
+        {diagnostic ? (
+          <span className="flex-1 min-w-0 truncate">
+            <strong>{diagnostic.label}</strong> {diagnostic.detail}
+          </span>
+        ) : (
+          <div className="flex-1 h-3 bg-[hsl(var(--background))] rounded overflow-hidden">
+            {event.duration != null && event.duration > 0 && (
+              <div
+                className={`h-full rounded ${getEventColor(event)}`}
+                style={{
+                  width: `${Math.max((event.duration / maxDuration) * 100, 2)}%`,
+                  opacity: 0.7,
+                }}
+              />
+            )}
+          </div>
+        )}
         {event.duration != null && <DurationBadge ms={event.duration} />}
         {event.cost != null && event.cost > 0 && <CostBadge cost={event.cost} />}
       </button>
@@ -771,7 +777,11 @@ function TraceEventRow({
           ) : event.type === 'handoff_start' || event.type === 'handoff_return' ? (
             <HandoffBody event={event} />
           ) : event.type === 'provider_diagnostic' ? (
-            <ProviderDiagnosticBody event={event} />
+            diagnostic && (
+              <p className="text-xs">
+                <strong>{diagnostic.label}</strong> {diagnostic.detail}
+              </p>
+            )
           ) : (
             <GenericBody event={event} />
           )}

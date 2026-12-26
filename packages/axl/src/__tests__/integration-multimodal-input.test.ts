@@ -797,168 +797,182 @@ describe.skipIf(!TRANSCRIPTION_RUN || !process.env.OPENAI_API_KEY)(
   },
 );
 
+const GEMINI_TRANSCRIBERS = ['gemini-transcribe-1', 'gemini-3.5-transcribe'] as const;
+
 describe.skipIf(!TRANSCRIPTION_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_KEY))(
-  'transcription live [L8]: Gemini Interactions gemini-3.5-transcribe',
+  'transcription live [L8]: Gemini Interactions',
   () => {
-    it('[L8] uploads bytes, waits if needed, uses stateless Interactions, and deletes', async () => {
-      await observeFetch(async (requests) => {
-        const { context, events } = liveContext();
-        const transcript = await context.transcribe({
-          model: 'gemini-transcription:gemini-3.5-transcribe',
-          audio: { type: 'bytes', data: RECORDED_CALL_BYTES, mediaType: 'audio/mpeg' },
-          language: 'en',
-          timestamps: 'word',
-          diarization: true,
-          providerOptions: { mode: 'verbatim' },
-        });
-        expect(transcript.text.trim().length).toBeGreaterThan(0);
-        expect(transcript.words?.length).toBeGreaterThan(0);
-        expect(
-          transcript.words?.every(
-            (word) =>
-              Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start,
-          ),
-        ).toBe(true);
-        expect(transcript.words?.some((word) => typeof word.speaker === 'string')).toBe(true);
-        expect(
-          requests.filter(
-            (request) =>
-              request.method === 'POST' &&
-              request.path === '/upload/v1beta/files' &&
-              request.uploadCommand === 'start',
-          ),
-        ).toHaveLength(1);
-        expect(
-          requests.filter((request) => request.uploadCommand === 'upload, finalize'),
-        ).toHaveLength(1);
-        expect(requests.filter((request) => request.path === '/v1beta/interactions')).toEqual([
-          {
-            method: 'POST',
-            path: '/v1beta/interactions',
-            interaction: {
-              model: 'gemini-3.5-transcribe',
-              store: false,
-              inputType: 'audio',
-              inputMimeType: 'audio/mpeg',
-              transcriptionConfig: {
-                mode: 'verbatim',
-                timestampGranularities: ['word'],
-                diarizationMode: 'speaker',
-                languageCodes: ['en'],
+    it.each(GEMINI_TRANSCRIBERS)(
+      '[L8] uploads bytes, waits if needed, uses stateless Interactions, and deletes (%s)',
+      async (model) => {
+        await observeFetch(async (requests) => {
+          const { context, events } = liveContext();
+          const transcript = await context.transcribe({
+            model: `gemini-transcription:${model}`,
+            audio: { type: 'bytes', data: RECORDED_CALL_BYTES, mediaType: 'audio/mpeg' },
+            language: 'en',
+            timestamps: 'word',
+            diarization: true,
+            providerOptions: { mode: 'verbatim' },
+          });
+          expect(transcript.text.trim().length).toBeGreaterThan(0);
+          expect(transcript.words?.length).toBeGreaterThan(0);
+          expect(
+            transcript.words?.every(
+              (word) =>
+                Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start,
+            ),
+          ).toBe(true);
+          expect(transcript.words?.some((word) => typeof word.speaker === 'string')).toBe(true);
+          expect(
+            requests.filter(
+              (request) =>
+                request.method === 'POST' &&
+                request.path === '/upload/v1beta/files' &&
+                request.uploadCommand === 'start',
+            ),
+          ).toHaveLength(1);
+          expect(
+            requests.filter((request) => request.uploadCommand === 'upload, finalize'),
+          ).toHaveLength(1);
+          expect(requests.filter((request) => request.path === '/v1beta/interactions')).toEqual([
+            {
+              method: 'POST',
+              path: '/v1beta/interactions',
+              interaction: {
+                model,
+                store: false,
+                inputType: 'audio',
+                inputMimeType: 'audio/mpeg',
+                transcriptionConfig: {
+                  mode: 'verbatim',
+                  timestampGranularities: ['word'],
+                  diarizationMode: 'speaker',
+                  languageCodes: ['en'],
+                },
               },
             },
-          },
-        ]);
-        expect(
-          requests.filter(
-            (request) => request.method === 'DELETE' && request.path.startsWith('/v1beta/files/'),
-          ),
-        ).toHaveLength(1);
-        assertTranscriptionTerminal(events, { source: 'bytes', cleanup: 'deleted' });
-        assertNoRecordedAudioInEvents(events);
-      });
-    });
+          ]);
+          expect(
+            requests.filter(
+              (request) => request.method === 'DELETE' && request.path.startsWith('/v1beta/files/'),
+            ),
+          ).toHaveLength(1);
+          assertTranscriptionTerminal(events, { source: 'bytes', cleanup: 'deleted' });
+          assertNoRecordedAudioInEvents(events);
+        });
+      },
+    );
   },
 );
 
 describe.skipIf(!TRANSCRIPTION_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_KEY))(
   'transcription live [L8V]: Gemini custom vocabulary',
   () => {
-    it('[L8V] maps a bounded custom vocabulary without timestamp composition', async () => {
-      await observeFetch(async (requests) => {
-        const { context, events } = liveContext();
-        const transcript = await context.transcribe({
-          model: 'gemini-transcription:gemini-3.5-transcribe',
-          audio: { type: 'bytes', data: RECORDED_CALL_BYTES, mediaType: 'audio/mpeg' },
-          language: 'en',
-          providerOptions: { mode: 'verbatim', customVocabulary: ['birch', 'canoe'] },
-        });
-        expect(transcript.text.trim().length).toBeGreaterThan(0);
-        expect(requests.filter((request) => request.path === '/v1beta/interactions')).toEqual([
-          {
-            method: 'POST',
-            path: '/v1beta/interactions',
-            interaction: {
-              model: 'gemini-3.5-transcribe',
-              store: false,
-              inputType: 'audio',
-              inputMimeType: 'audio/mpeg',
-              transcriptionConfig: {
-                mode: 'verbatim',
-                languageCodes: ['en'],
-                customVocabulary: ['birch', 'canoe'],
-              },
-            },
-          },
-        ]);
-        assertTranscriptionTerminal(events, { source: 'bytes', cleanup: 'deleted' });
-        assertNoRecordedAudioInEvents(events);
-      });
-    });
-  },
-);
-
-describe.skipIf(!TRANSCRIPTION_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_KEY))(
-  'transcription live [L9]: Gemini provider-file gemini-3.5-transcribe',
-  () => {
-    it('[L9] supplies a test-owned temporary Files URI without host fetching and deletes it', async () => {
-      await observeFetch(async (requests) => {
-        const uploaded = await uploadTemporaryGeminiFile(
-          RECORDED_CALL_BYTES,
-          'audio/mpeg',
-          'axl-live-transcription-fixture',
-        );
-        try {
-          const temporary = await waitForTemporaryGeminiFile(uploaded);
-          expect(temporary.mimeType).toBe('audio/mpeg');
+    it.each(GEMINI_TRANSCRIBERS)(
+      '[L8V] maps a bounded custom vocabulary without timestamp composition (%s)',
+      async (model) => {
+        await observeFetch(async (requests) => {
           const { context, events } = liveContext();
-          const beforeTranscribe = requests.length;
           const transcript = await context.transcribe({
-            model: 'gemini-transcription:gemini-3.5-transcribe',
-            audio: {
-              type: 'provider-file',
-              provider: 'gemini-transcription',
-              reference: temporary.uri,
-              mediaType: 'audio/mpeg',
-            },
+            model: `gemini-transcription:${model}`,
+            audio: { type: 'bytes', data: RECORDED_CALL_BYTES, mediaType: 'audio/mpeg' },
+            language: 'en',
+            providerOptions: { mode: 'verbatim', customVocabulary: ['birch', 'canoe'] },
           });
           expect(transcript.text.trim().length).toBeGreaterThan(0);
-          expect(requests.slice(beforeTranscribe)).toEqual([
+          expect(requests.filter((request) => request.path === '/v1beta/interactions')).toEqual([
             {
               method: 'POST',
               path: '/v1beta/interactions',
               interaction: {
-                model: 'gemini-3.5-transcribe',
+                model,
                 store: false,
                 inputType: 'audio',
                 inputMimeType: 'audio/mpeg',
-                transcriptionConfig: { mode: 'verbatim' },
+                transcriptionConfig: {
+                  mode: 'verbatim',
+                  languageCodes: ['en'],
+                  customVocabulary: ['birch', 'canoe'],
+                },
               },
             },
           ]);
-          assertTranscriptionTerminal(events, { source: 'provider-file', cleanup: 'not_required' });
-          assertNoRecordedAudioInEvents(events, temporary.name, temporary.uri);
-        } finally {
-          await deleteTemporaryGeminiFile(uploaded.name);
-        }
-        expect(
-          requests.filter(
-            (request) => request.method === 'DELETE' && request.path.startsWith('/v1beta/files/'),
-          ),
-        ).toHaveLength(1);
-        expect(
-          requests.filter(
-            (request) =>
-              request.method === 'POST' &&
-              request.path === '/upload/v1beta/files' &&
-              request.uploadCommand === 'start',
-          ),
-        ).toHaveLength(1);
-        expect(
-          requests.filter((request) => request.uploadCommand === 'upload, finalize'),
-        ).toHaveLength(1);
-      });
-    });
+          assertTranscriptionTerminal(events, { source: 'bytes', cleanup: 'deleted' });
+          assertNoRecordedAudioInEvents(events);
+        });
+      },
+    );
+  },
+);
+
+describe.skipIf(!TRANSCRIPTION_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMINI_API_KEY))(
+  'transcription live [L9]: Gemini provider-file',
+  () => {
+    it.each(GEMINI_TRANSCRIBERS)(
+      '[L9] supplies a test-owned temporary Files URI without host fetching and deletes it (%s)',
+      async (model) => {
+        await observeFetch(async (requests) => {
+          const uploaded = await uploadTemporaryGeminiFile(
+            RECORDED_CALL_BYTES,
+            'audio/mpeg',
+            'axl-live-transcription-fixture',
+          );
+          try {
+            const temporary = await waitForTemporaryGeminiFile(uploaded);
+            expect(temporary.mimeType).toBe('audio/mpeg');
+            const { context, events } = liveContext();
+            const beforeTranscribe = requests.length;
+            const transcript = await context.transcribe({
+              model: `gemini-transcription:${model}`,
+              audio: {
+                type: 'provider-file',
+                provider: 'gemini-transcription',
+                reference: temporary.uri,
+                mediaType: 'audio/mpeg',
+              },
+            });
+            expect(transcript.text.trim().length).toBeGreaterThan(0);
+            expect(requests.slice(beforeTranscribe)).toEqual([
+              {
+                method: 'POST',
+                path: '/v1beta/interactions',
+                interaction: {
+                  model,
+                  store: false,
+                  inputType: 'audio',
+                  inputMimeType: 'audio/mpeg',
+                  transcriptionConfig: { mode: 'verbatim' },
+                },
+              },
+            ]);
+            assertTranscriptionTerminal(events, {
+              source: 'provider-file',
+              cleanup: 'not_required',
+            });
+            assertNoRecordedAudioInEvents(events, temporary.name, temporary.uri);
+          } finally {
+            await deleteTemporaryGeminiFile(uploaded.name);
+          }
+          expect(
+            requests.filter(
+              (request) => request.method === 'DELETE' && request.path.startsWith('/v1beta/files/'),
+            ),
+          ).toHaveLength(1);
+          expect(
+            requests.filter(
+              (request) =>
+                request.method === 'POST' &&
+                request.path === '/upload/v1beta/files' &&
+                request.uploadCommand === 'start',
+            ),
+          ).toHaveLength(1);
+          expect(
+            requests.filter((request) => request.uploadCommand === 'upload, finalize'),
+          ).toHaveLength(1);
+        });
+      },
+    );
   },
 );
 
@@ -1098,7 +1112,7 @@ describe.skipIf(!RECIPE_RUN || (!process.env.GOOGLE_API_KEY && !process.env.GEMI
     it(
       '[R8] explicitly passes the transcript to a normal low-cost agent',
       recordedCallRecipe(
-        'gemini-transcription:gemini-3.5-transcribe',
+        'gemini-transcription:gemini-transcribe-1',
         `google:${LIVE_MODELS.gemini}`,
       ),
     ),

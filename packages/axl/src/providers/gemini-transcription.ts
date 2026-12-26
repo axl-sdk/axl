@@ -14,7 +14,7 @@ import type {
   TranscriptionProviderResult,
 } from './transcription-types.js';
 import {
-  GEMINI_TRANSCRIPTION_MODEL,
+  GEMINI_TRANSCRIPTION_MODELS,
   assertOnlyProviderOptions,
   attachTranscriptionFailureMetadata,
   inlineAudioBytes,
@@ -53,20 +53,20 @@ type GeminiFile = {
 function abortError(): DOMException {
   return new DOMException('The transcription operation was aborted', 'AbortError');
 }
-function audioMime(audio: TranscriptionProviderRequest['audio']): string {
+function audioMime(model: string, audio: TranscriptionProviderRequest['audio']): string {
   if (!audio.mediaType)
     throw new UnsupportedTranscriptionInputError({
       provider: 'gemini-transcription',
-      model: GEMINI_TRANSCRIPTION_MODEL,
+      model,
       feature: 'provider-file audio mediaType',
     });
   return audio.mediaType;
 }
-function assertGeminiAudioMime(mediaType: string | undefined): string {
+function assertGeminiAudioMime(model: string, mediaType: string | undefined): string {
   if (!mediaType || !GEMINI_AUDIO_MEDIA_TYPES.has(mediaType)) {
     throw new UnsupportedTranscriptionInputError({
       provider: 'gemini-transcription',
-      model: GEMINI_TRANSCRIPTION_MODEL,
+      model,
       feature: 'this audio media type',
     });
   }
@@ -128,13 +128,13 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
   }
 
   capabilities(model: string): TranscriptionCapabilities | undefined {
-    return model === GEMINI_TRANSCRIPTION_MODEL
+    return (GEMINI_TRANSCRIPTION_MODELS as readonly string[]).includes(model)
       ? { sources: ['bytes', 'base64', 'provider-file'], timestamps: ['word'], diarization: true }
       : undefined;
   }
 
   async transcribe(request: TranscriptionProviderRequest): Promise<TranscriptionProviderResult> {
-    requireExactTranscriptionModel(this.name, request.model, GEMINI_TRANSCRIPTION_MODEL);
+    requireExactTranscriptionModel(this.name, request.model, ...GEMINI_TRANSCRIPTION_MODELS);
     const options = assertOnlyProviderOptions(request, this.name, request.model, [
       'mode',
       'customVocabulary',
@@ -183,9 +183,9 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
           feature: 'a matching nonempty provider-file reference',
         });
       }
-      assertGeminiAudioMime(request.audio.mediaType);
+      assertGeminiAudioMime(request.model, request.audio.mediaType);
     } else {
-      assertGeminiAudioMime(request.audio.mediaType);
+      assertGeminiAudioMime(request.model, request.audio.mediaType);
     }
     const key = await this.resolveKey();
     if (request.audio.type === 'provider-file')
@@ -206,7 +206,7 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
         model: request.model,
         feature: 'a provider-file owned by another provider',
       });
-    const mimeType = audioMime(audio);
+    const mimeType = audioMime(request.model, audio);
     const transcript = await this.infer(request, key, audio.reference, mimeType, mode, options);
     return { transcript, cleanupStatus: 'not_required' };
   }
@@ -263,7 +263,7 @@ export class GeminiTranscriptionProvider implements TranscriptionProvider {
         model: request.model,
         feature: 'provider-file upload',
       });
-    const mimeType = assertGeminiAudioMime(request.audio.mediaType);
+    const mimeType = assertGeminiAudioMime(request.model, request.audio.mediaType);
     // This is local decoding only; no media leaves the process until the upload
     // URL has passed the same-origin and transport checks below.
     const bytes = inlineAudioBytes(request.audio);

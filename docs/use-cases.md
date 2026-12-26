@@ -857,7 +857,7 @@ semantics, chat history, and model cost boundaries explicit.
 
 ```typescript
 const transcript = await ctx.transcribe({
-  model: 'gemini-transcription:gemini-3.5-transcribe',
+  model: 'gemini-transcription:gemini-transcribe-1',
   audio: { type: 'bytes', data: callBytes, mediaType: 'audio/mpeg' },
   timestamps: 'word',
 });

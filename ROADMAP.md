@@ -128,7 +128,7 @@ it cannot price. Both are documented as known gaps in the provider docs.
   is unknown. The fallback is broader, but it could misprice a call the provider served on a
   different model. See [providers — known gap](docs/providers.md#openai-compatible-providers--presets).
 - **Built-in transcription pricing.** `openai-transcription:gpt-transcribe` and
-  `gemini-transcription:gemini-3.5-transcribe` report usage without cost. Decide whether to
+  the `gemini-transcription:` models report usage without cost. Decide whether to
   price them from published per-minute / per-token rates, and keep `unpriced` wherever a rate
   cannot be verified. See [multimodal input — known gap](docs/multimodal-input.md#completed-file-transcription).
 

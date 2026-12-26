@@ -497,7 +497,7 @@ part the stream could not reconstruct. Estimates are not retroactive.
 Transcription has its own registry and URI family; it is never routed through
 chat adapters. The built-in mappings are `openai-transcription:gpt-transcribe`
 to OpenAI multipart `/audio/transcriptions`,
-`gemini-transcription:gemini-3.5-transcribe` to Gemini Files plus stateless
+`gemini-transcription:gemini-transcribe-1` (or the older `gemini-3.5-transcribe`) to Gemini Files plus stateless
 Interactions, and `openrouter-transcription:<vendor/model>` to OpenRouter's
 JSON `/audio/transcriptions`. Gemini byte/base64 sources create a temporary
 provider file, wait for readiness when necessary, transcribe with `store:
@@ -510,7 +510,7 @@ the original `ProviderError` as a non-enumerable cause. See
 [Multimodal model input](./multimodal-input.md#completed-file-transcription)
 for exact source/options/cost semantics and the temporary-file retention risk.
 **Budgets cannot cap built-in transcription spend today:** `gpt-transcribe` and
-`gemini-3.5-transcribe` report usage without a price, so each call is unpriced — see
+both Gemini transcription models report usage without a price, so each call is unpriced — see
 [transcription cost](./multimodal-input.md#completed-file-transcription).
 All built-in inline transcription sources are capped at 25 MiB decoded before
 copying or base64 decoding. `ctx.transcribe()` converts adapter failures into a

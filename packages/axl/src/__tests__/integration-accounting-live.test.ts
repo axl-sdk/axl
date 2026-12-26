@@ -454,7 +454,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY)('L4 embedding settlement (openai)',
 
 const NATIVE_TRANSCRIPTION = [
   { env: 'OPENAI_API_KEY', label: 'openai', model: 'openai-transcription:gpt-transcribe' },
-  { env: 'GOOGLE_API_KEY', label: 'gemini', model: 'gemini-transcription:gemini-3.5-transcribe' },
+  { env: 'GOOGLE_API_KEY', label: 'gemini', model: 'gemini-transcription:gemini-transcribe-1' },
 ] as const;
 
 for (const t of NATIVE_TRANSCRIPTION) {

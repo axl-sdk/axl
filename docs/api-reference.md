@@ -657,7 +657,7 @@ to `ctx.ask()` when a normal text agent should analyze it.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `model` | `string` | Required `provider:model` transcription URI. Built-ins accept `openai-transcription:gpt-transcribe`, `gemini-transcription:gemini-3.5-transcribe`, or any nonblank `openrouter-transcription:<vendor/model>` URI; registered custom adapters define their own models. OpenRouter endpoint/model compatibility is decided upstream. |
+| `model` | `string` | Required `provider:model` transcription URI. Built-ins accept `openai-transcription:gpt-transcribe`, `gemini-transcription:gemini-transcribe-1` (or `gemini-3.5-transcribe`), or any nonblank `openrouter-transcription:<vendor/model>` URI; registered custom adapters define their own models. OpenRouter endpoint/model compatibility is decided upstream. |
 | `audio` | `RecordedAudioSource` | Required `{ type: 'bytes', data, mediaType }`, `{ type: 'base64', data, mediaType }`, or matching `{ type: 'provider-file', provider, reference, mediaType? }`. Inline decoded data is capped at 25 MiB before copying/decoding. No URL, path, stream, or realtime source. |
 | `language` | `string` | Optional provider-supported language hint. |
 | `timestamps` | `'segment' \| 'word'` | Optional; validated against the exact adapter capability. |

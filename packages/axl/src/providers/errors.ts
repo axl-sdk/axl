@@ -86,6 +86,24 @@ export class ProviderError extends AxlError {
 }
 
 /**
+ * Failed calls the provider may still have billed. Kept beside the error rather
+ * than on it: only the runtime's budget honesty needs to know, so it is not
+ * public API.
+ */
+const possiblyBilledFailures = new WeakSet<ProviderError>();
+
+/** Mark a failed call whose cost is unknown rather than zero, and return it. */
+export function markPossiblyBilled(error: ProviderError): ProviderError {
+  possiblyBilledFailures.add(error);
+  return error;
+}
+
+/** Whether a failed call may have been billed despite reporting no usage. */
+export function isPossiblyBilled(error: unknown): boolean {
+  return error instanceof ProviderError && possiblyBilledFailures.has(error);
+}
+
+/**
  * Classify an HTTP status as a semantic failover hint (see {@link ProviderError}).
  *
  * Grounded in observed provider behavior. Unmapped codes default to `false`

@@ -2,6 +2,7 @@ import { getEventListeners } from 'node:events';
 import { createServer } from 'node:http';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { fetchWithRetry, type FetchTiming } from '../providers/retry.js';
+import { ProviderError, isPossiblyBilled } from '../providers/errors.js';
 import { RateLimiter } from '../providers/rate-limiter.js';
 import { expectWindow } from './helpers.js';
 
@@ -55,6 +56,58 @@ describe('fetchWithRetry', () => {
     const res = await fetchWithRetry('https://example.com');
     expect(res).toBe(success);
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  describe('response-header timeout', () => {
+    const headersTimeout = () =>
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('Headers Timeout Error'), {
+          code: 'UND_ERR_HEADERS_TIMEOUT',
+        }),
+      });
+
+    it('sends the request once and says what to do', async () => {
+      globalThis.fetch = vi.fn().mockRejectedValue(headersTimeout()) as any;
+
+      const failure = await fetchWithRetry('https://example.com', undefined, {
+        provider: 'openai',
+      }).catch((err: unknown) => err);
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(failure).toBeInstanceOf(ProviderError);
+      expect(failure).toMatchObject({ provider: 'openai', status: 0 });
+      expect((failure as Error).message).toMatch(/five minutes.*did not send.*again.*streaming/is);
+      expect(isPossiblyBilled(failure)).toBe(true);
+    });
+
+    it('still surfaces a caller abort as an abort', async () => {
+      const controller = new AbortController();
+      const reason = new Error('caller stopped');
+      globalThis.fetch = vi.fn().mockImplementation(async () => {
+        controller.abort(reason);
+        throw headersTimeout();
+      }) as any;
+
+      const failure = await fetchWithRetry('https://example.com', {
+        signal: controller.signal,
+      }).catch((err: unknown) => err);
+
+      expect(failure).not.toBeInstanceOf(ProviderError);
+    });
+
+    it('keeps retrying a connection reset, which is not marked as billed', async () => {
+      const reset = new TypeError('fetch failed', {
+        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      });
+      globalThis.fetch = vi.fn().mockRejectedValue(reset) as any;
+
+      const pending = fetchWithRetry('https://example.com').catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const failure = await pending;
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+      expect(isPossiblyBilled(failure)).toBe(false);
+    });
   });
 
   it('returns error response after exhausting retries', async () => {

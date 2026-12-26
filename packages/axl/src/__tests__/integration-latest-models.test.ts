@@ -596,7 +596,8 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)('latest models: Anthropic live a
       tools: [acceptanceTool],
       toolChoice: 'none',
       maxTurns: 1,
-      maxTokens: 512,
+      // Room for thinking: at 512 it sometimes used the whole cap and left no answer.
+      maxTokens: 2048,
       maxContext: 3400,
     });
 
